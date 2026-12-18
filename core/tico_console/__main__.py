@@ -17,7 +17,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="tico_console",
         description=(
             "Tico Private AI Console — local web console. "
-            "v0.1: Machine check (step 1 of 6), read-only."
+            "v0.2: Machine check (live, read-only) and sample-driven steps 2–6 + Home."
         ),
     )
     parser.add_argument(
@@ -32,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     httpd = create_server(port=args.port, verbose=args.verbose)
     host, port = httpd.server_address[0], httpd.server_address[1]
     url = f"http://{host}:{port}/"
-    print(f"Tico Private AI Console {__version__} — Machine check")
+    print(f"Tico Private AI Console {__version__}")
     print(f"Open {url}   (Ctrl+C to stop)")
     if not args.no_open:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()

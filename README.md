@@ -9,7 +9,7 @@ choose to distribute.
 
 | Folder | Licence | Contents | Distributed publicly? |
 |---|---|---|---|
-| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: machine probe, readiness assessment, local server, Machine check screen, tests | Yes |
+| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: live machine probe + readiness, and the seven-screen console (v0.2: Machine check live; steps 2–6 + Home sample-driven and labelled SAMPLE), tests | Yes |
 | [`pro/`](pro/README.md) | **Proprietary commercial EULA** (`pro/LICENSE-EULA.md`) | Paid modules — verification feed client, scheduler/Ultra features, reports, licence gate, team console. **None built yet.** | No |
 
 ## The rule
@@ -19,7 +19,7 @@ A file is Apache-2.0 only when it carries `SPDX-License-Identifier: Apache-2.0`.
 Nothing in `pro/` may be copied into `core/` or into anything distributed publicly, and `core/`
 must stay runnable on its own.
 
-## Run v0.1 (Machine check)
+## Run v0.2 (all seven screens)
 
 Needs Python 3.10+. No third-party packages, nothing to install.
 
@@ -28,6 +28,8 @@ cd core
 python -m tico_console
 ```
 
-Opens `http://127.0.0.1:8788/`. Tests: `cd core` then `python -m pytest -q` (43 pass).
+Opens `http://127.0.0.1:8788/`. Tests: `cd core` then `python -m pytest -q` (101 pass).
 
-Details in `core/README.md`. Product and licence design in `../services/PRODUCT-SUGGESTION.md` §5.
+Screens 2–6 and Home use synthetic sample data from `core/tico_console/sample_data.py` and are
+labelled SAMPLE in the UI and API. The console makes no outbound network calls. Details in
+`core/README.md`. Product and licence design in `../services/PRODUCT-SUGGESTION.md` §5.

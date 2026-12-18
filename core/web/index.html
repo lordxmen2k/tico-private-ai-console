@@ -4,75 +4,255 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tico Private AI Console — Machine check</title>
+<title>Tico Private AI Console</title>
 <link rel="stylesheet" href="console.css">
 </head>
 <body>
 <div class="app">
   <aside class="sidebar">
     <div class="brand"><span class="logo"></span><div><b>Tico Private AI Console</b><span>Private AI, verified</span></div></div>
-    <nav class="nav">
+    <nav class="nav" id="nav" aria-label="Console steps">
       <div class="label">Setup</div>
-      <div class="step active"><span class="n">1</span>Machine check</div>
-      <div class="step later" title="Not in this build yet"><span class="n">2</span>What you need</div>
-      <div class="step later" title="Not in this build yet"><span class="n">3</span>Choose a model</div>
-      <div class="step later" title="Not in this build yet"><span class="n">4</span>Check record</div>
-      <div class="step later" title="Not in this build yet"><span class="n">5</span>Install &amp; wire</div>
-      <div class="step later" title="Not in this build yet"><span class="n">6</span>Deployment record</div>
+      <a class="step" data-route="check" href="#/check"><span class="n">1</span>Machine check</a>
+      <a class="step" data-route="need" href="#/need"><span class="n">2</span>What you need</a>
+      <a class="step" data-route="models" href="#/models"><span class="n">3</span>Choose a model</a>
+      <a class="step" data-route="check-record" href="#/check-record"><span class="n">4</span>Check record</a>
+      <a class="step" data-route="install" href="#/install"><span class="n">5</span>Install &amp; wire</a>
+      <a class="step" data-route="deployment" href="#/deployment"><span class="n">6</span>Deployment record</a>
+      <div class="label" style="margin-top:10px">After setup</div>
+      <a class="step" data-route="home" href="#/home"><span class="n">⌂</span>Home &amp; feed</a>
     </nav>
     <div class="sidefoot">
-      <div class="mock">v0.1 · live on this machine</div>
+      <div class="mock" id="sideMode">v0.2 · live probe on this machine</div>
       <div class="plan">
-        <div class="ptop"><span class="pname">TICO INTERNET</span></div>
-        <div class="tiny">ticointernet.com</div>
+        <div class="ptop"><span class="pname" id="planName">TICO INTERNET</span><span class="renew" id="planRenew" hidden></span></div>
+        <div class="tiny" id="planTiny">ticointernet.com</div>
       </div>
     </div>
   </aside>
 
   <header class="topbar">
-    <div class="t">Step 1 of 6 — Machine check</div>
+    <div class="t" id="topTitle">Step 1 of 6 — Machine check</div>
     <div class="topright">
+      <span class="chip sample-chip" id="sampleChip" hidden><span class="dot"></span>SAMPLE DATA</span>
       <span class="chip" id="gpuChip"><span class="dot"></span><span id="gpuChipText">reading this machine…</span></span>
       <span class="chip" id="hostChip">—</span>
     </div>
   </header>
 
-  <main>
-    <div class="head">
-      <h2>Machine check</h2>
-      <p class="lead">We read this machine before recommending anything. This step is read-only — nothing is installed or changed.</p>
-    </div>
+  <main id="main">
 
-    <div class="cols a grow">
-      <section class="card">
-        <h3>What we found</h3>
-        <div class="kv" id="facts">
-          <span class="k">Reading…</span><span class="muted">probing this machine</span>
-        </div>
-        <p class="note" id="probeNote"></p>
-      </section>
-
-      <section class="card">
-        <h3>Readiness</h3>
-        <div class="verdict">
-          <span class="verdict-badge" id="verdictLabel">…</span>
-          <p id="verdictText" class="muted">Reading this machine…</p>
-        </div>
-        <div class="tiles" id="tiles"></div>
-
-        <h3 style="margin-top:16px">What this means for you</h3>
-        <div class="kv tight" id="lines"></div>
-        <p class="note" id="basisNote"></p>
-      </section>
-    </div>
-
-    <div class="foot">
-      <span class="muted small" id="footNote">Read-only · nothing installed or changed</span>
-      <div class="btns">
-        <button class="btn ghost" id="rerun" type="button">Re-run probe</button>
-        <button class="btn" type="button" disabled title="Not in this build yet — steps 2–6 are being built">Continue — what do you need?</button>
+    <!-- ================= 01 Machine check (live probe) ================= -->
+    <section class="screen" data-screen="check">
+      <div class="head">
+        <h2>Machine check</h2>
+        <p class="lead">We read this machine before recommending anything. This step is read-only — nothing is installed or changed.</p>
       </div>
-    </div>
+
+      <div class="cols a grow">
+        <section class="card">
+          <h3>What we found</h3>
+          <div class="kv" id="facts">
+            <span class="k">Reading…</span><span class="muted">probing this machine</span>
+          </div>
+          <p class="note" id="probeNote"></p>
+        </section>
+
+        <section class="card">
+          <h3>Readiness</h3>
+          <div class="verdict">
+            <span class="verdict-badge" id="verdictLabel">…</span>
+            <p id="verdictText" class="muted">Reading this machine…</p>
+          </div>
+          <div class="tiles" id="tiles"></div>
+
+          <h3 style="margin-top:16px">What this means for you</h3>
+          <div class="kv tight" id="lines"></div>
+          <p class="note" id="basisNote"></p>
+        </section>
+      </div>
+
+      <div class="foot">
+        <span class="muted small" id="footNote">Read-only · nothing installed or changed</span>
+        <div class="btns">
+          <button class="btn ghost" id="rerun" type="button">Re-run probe</button>
+          <button class="btn" id="continueNeed" type="button" disabled>Continue — what do you need?</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 02 What you need (sample) ================= -->
+    <section class="screen" data-screen="need" hidden>
+      <div class="head">
+        <h2>What do you want it for?</h2>
+        <p class="lead">Pick the job first — the model, the data settings and the checks follow from it. You can add the others later.</p>
+      </div>
+      <div class="sample-banner"><b>SAMPLE DATA</b> — these options are placeholder content for v0.2.</div>
+
+      <div class="grid3 grow" id="needCards"></div>
+
+      <div class="foot">
+        <span class="muted small" id="needFoot">No need selected</span>
+        <div class="btns">
+          <button class="btn ghost" id="needBack" type="button">Back</button>
+          <button class="btn" id="needContinue" type="button" disabled>Continue — choose a model</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 03 Choose a model (sample) ================= -->
+    <section class="screen" data-screen="models" hidden>
+      <div class="head">
+        <h2>Choose a model</h2>
+        <p class="lead">Only models from the verified feed — each one already screened for malware, unsafe formats and licence. Fit is calculated for this machine, not guessed.</p>
+      </div>
+      <div class="sample-banner"><b>SAMPLE DATA</b> — the catalogue, check records and verification dates are placeholders; fit and speed are planning estimates for this machine, not measurements.</div>
+
+      <section class="card ctx">
+        <div class="ctx-l">
+          <span class="muted">Context length</span>
+          <input class="ctx-range" id="contextSlider" type="range" min="2000" max="32000" step="1000" value="8000" aria-label="Context length">
+          <b id="contextLabel">8,000 tokens</b>
+          <span class="small dim">more context = more GPU memory</span>
+        </div>
+        <div class="ctx-r">
+          <span class="muted small">Headroom kept for the system</span>
+          <span class="pill" id="headroomPill">1.5 GB</span>
+        </div>
+      </section>
+
+      <section class="card grow list-card">
+        <div class="th">
+          <span>Model</span>
+          <span>Size</span>
+          <span>Fit on this machine</span>
+          <span>Licence</span>
+          <span>Verified</span>
+          <span></span>
+        </div>
+        <div class="model-rows" id="modelRows"></div>
+        <div class="list-note" id="fitNote">Fit is a planning estimate.</div>
+      </section>
+
+      <div class="foot">
+        <span class="muted small" id="modelFoot">Loading sample catalogue…</span>
+        <div class="btns">
+          <button class="btn ghost" id="modelsBack" type="button">Back</button>
+          <button class="btn" id="modelsContinue" type="button" disabled>See the check record →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 04 Check record (sample) ================= -->
+    <section class="screen" data-screen="check-record" hidden>
+      <div class="head">
+        <h2>Check record</h2>
+        <p class="lead">This is the safety file for the model you picked. If any line below is missing or failed, the model cannot be installed.</p>
+      </div>
+      <div class="sample-banner"><b>SAMPLE DATA</b> — this check record is placeholder content. Source, commit and SHA-256 are fake and start with “sample-”.</div>
+
+      <div class="cols b grow">
+        <section class="card" id="recordMain"></section>
+        <section class="card" id="recordSide"></section>
+      </div>
+
+      <div class="foot">
+        <span class="muted small" id="recordFoot">No model selected.</span>
+        <div class="btns">
+          <button class="btn ghost" id="recordBack" type="button">Back to models</button>
+          <button class="btn" id="recordInstall" type="button" disabled>Install verified model</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 05 Install & wire (sample simulation) ================= -->
+    <section class="screen" data-screen="install" hidden>
+      <div class="head">
+        <h2>Install &amp; wire</h2>
+        <p class="lead">In the real product this installs the pinned runtime and model, then reads your folder and tests it on real questions. In v0.2 this is a sample simulation — nothing is downloaded or installed.</p>
+      </div>
+      <div class="sample-banner"><b>SAMPLE SIMULATION</b> — no download, install or indexing happens in v0.2. Every step, timing and answer below is placeholder content.</div>
+
+      <div class="cols b grow">
+        <section class="card">
+          <h3>Activity</h3>
+          <div class="log" id="installLog"></div>
+          <div class="bar" style="margin-top:10px"><i id="installBar" style="width:0%"></i></div>
+          <div class="note-box" id="installNote">
+            The download comes from the verified feed, not from wherever a link points.
+            <b>If the SHA-256 does not match the check record, the file is deleted and the install stops.</b>
+            (Designed behaviour — sample data in v0.2.)
+          </div>
+        </section>
+
+        <section class="card">
+          <h3 id="questionsTitle">First test questions</h3>
+          <div id="testQuestions"></div>
+          <div class="note-box" id="acceptanceNote">
+            These three questions are the acceptance test. The answers, timings and cited rows go into your deployment record as evidence that it works on <b>your</b> data. (Sample.)
+          </div>
+        </section>
+      </div>
+
+      <div class="foot">
+        <span class="muted small" id="installFoot">Sample install · no request leaves this machine</span>
+        <div class="btns">
+          <button class="btn ghost" id="pauseInstall" type="button">Pause</button>
+          <button class="btn" id="finishInstall" type="button" disabled>Finish — build the record</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 06 Deployment record (sample) ================= -->
+    <section class="screen" data-screen="deployment" hidden>
+      <div class="head">
+        <h2>Deployment record</h2>
+        <p class="lead">Signed proof of what was installed, what was measured on this machine, and what was tested on your data. Export as PDF and keep it.</p>
+      </div>
+      <div class="sample-banner"><b>SAMPLE DATA</b> — this deployment record is placeholder content. It is not signed, not measured and not a real acceptance test.</div>
+
+      <div class="cols a grow">
+        <section class="card doc" id="deploymentDoc"></section>
+        <section class="card" id="deploymentPlan"></section>
+      </div>
+
+      <div class="foot">
+        <span class="muted small" id="deploymentFoot"></span>
+        <div class="btns">
+          <button class="btn ghost" id="exportPdf" type="button">Export PDF</button>
+          <button class="btn" id="openConsole" type="button">Open the console</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 07 Home &amp; feed (sample) ================= -->
+    <section class="screen" data-screen="home" hidden>
+      <div class="head">
+        <h2 id="homeGreeting">Good afternoon — everything is running on this machine</h2>
+        <p class="lead">What changed since your last visit, and what your subscription keeps checking for you.</p>
+      </div>
+      <div class="sample-banner"><b>SAMPLE DATA</b> — the feed, advisories, update, measurements and licence shown here are placeholder content. No feed or licence service is live in v0.2.</div>
+
+      <div class="statrow" id="homeStats"></div>
+
+      <div class="cols a grow">
+        <section class="card">
+          <h3>Since your last visit</h3>
+          <div class="feed" id="homeFeed"></div>
+        </section>
+
+        <section class="card" id="homeMachine"></section>
+      </div>
+
+      <div class="foot">
+        <span class="muted small" id="homeFoot"></span>
+        <div class="btns">
+          <button class="btn ghost" id="homeUpdates" type="button" disabled title="Sample screen — updates are not wired in v0.2">Updates</button>
+          <button class="btn" id="homeChat" type="button" disabled title="Sample screen — chat is not wired in v0.2">Open chat</button>
+        </div>
+      </div>
+    </section>
+
   </main>
 </div>
 <script src="app.js" defer></script>

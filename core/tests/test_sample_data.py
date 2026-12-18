@@ -1,0 +1,85 @@
+# Copyright 2026 Tico Internet LLC
+# SPDX-License-Identifier: Apache-2.0
+from tico_console import sample_data
+
+
+def test_sample_flag_and_notice_are_explicit():
+    assert sample_data.SAMPLE is True
+    assert "SAMPLE DATA" in sample_data.SAMPLE_NOTICE
+    assert "not a real" in sample_data.SAMPLE_NOTICE.lower() or "no real" in sample_data.SAMPLE_NOTICE.lower()
+    assert "SAMPLE" in sample_data.SAMPLE_LICENCE_NOTE
+
+
+def test_every_need_is_labelled_sample():
+    assert len(sample_data.NEEDS) == 3
+    assert {n["id"] for n in sample_data.NEEDS} == {"chat", "documents", "fine_tune"}
+    for need in sample_data.NEEDS:
+        assert need["sample"] is True
+        assert need["title"] and need["summary"]
+        assert need["meta"]
+    fine = next(n for n in sample_data.NEEDS if n["id"] == "fine_tune")
+    assert fine["continue_enabled"] is False
+
+
+def test_every_model_is_labelled_sample_and_has_a_check_record():
+    ids = set()
+    for model in sample_data.MODELS:
+        assert model["sample"] is True
+        assert model["id"] not in ids
+        ids.add(model["id"])
+        assert model["check_record_id"].startswith("CR-SAMPLE-")
+        assert model["verified"].endswith("(sample)")
+        assert "sample" in model["licence_note"].lower()
+        record = sample_data.CHECK_RECORDS[model["id"]]
+        assert record["sample"] is True
+        assert record["id"] == model["check_record_id"]
+
+
+def test_check_record_provenance_is_obviously_fake():
+    for record in sample_data.CHECK_RECORDS.values():
+        assert record["sha256"].startswith("sample-")
+        assert record["commit"].startswith("sample-")
+        assert "sample" in record["source"]
+        assert "sample" in record["checked_at"].lower()
+        assert record["status"] == "verified"
+        assert len(record["checks"]) == 7
+        assert all(check["passed"] for check in record["checks"])
+        for refused in record["refused"]:
+            assert "(sample)" in refused["title"]
+
+
+def test_plan_is_labelled_sample():
+    plan = sample_data.PLAN
+    assert plan["sample"] is True
+    assert plan["status"] == sample_data.SAMPLE_LICENCE_NOTE
+    assert plan["tier"] == "PRO"
+    assert plan["price_usd_month"] > 0 and plan["price_usd_year"] > 0
+
+
+def test_sample_context_and_headroom():
+    ctx = sample_data.CONTEXT
+    assert ctx["min"] < ctx["default"] < ctx["max"]
+    assert ctx["headroom_gb"] > 0
+
+
+def test_test_questions_are_sample_for_both_needs():
+    for need in ("documents", "chat"):
+        questions = sample_data.TEST_QUESTIONS[need]
+        assert len(questions) == 3
+        assert all(q["sample"] is True for q in questions)
+        assert all("(sample)" in q["answer"].lower() or "sample" in q["citation"] for q in questions)
+
+
+def test_deployment_and_feed_are_labelled_sample():
+    assert sample_data.DEPLOYMENT["sample"] is True
+    assert "sample" in sample_data.DEPLOYMENT["record_id"].lower()
+    assert sample_data.FEED["sample"] is True
+    assert len(sample_data.FEED["items"]) >= 3
+    assert all(item["sample"] is True for item in sample_data.FEED["items"])
+    assert "sample" in sample_data.FEED["next_feed"].lower()
+
+
+def test_client_and_install_data_are_sample():
+    assert sample_data.CLIENT["sample"] is True
+    assert "sample" in sample_data.CLIENT["name"].lower()
+    assert sample_data.INSTALL_DATA_SUMMARY["sample"] is True

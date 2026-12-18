@@ -155,3 +155,170 @@ def test_post_is_rejected(live_server):
     with pytest.raises(urllib.error.HTTPError) as error:
         urllib.request.urlopen(request, timeout=5)
     assert error.value.code == 501
+
+
+# --------------------------------------------------------------------------- #
+# v0.2 sample-driven routes
+# --------------------------------------------------------------------------- #
+
+def _get_json(url):
+    status, headers, body = _get(url)
+    return status, headers, json.loads(body)
+
+
+def test_csp_header_forbids_external_requests(live_server):
+    for path in ("/", "/api/health", "/api/catalog", "/app.js"):
+        _, headers, _ = _get(live_server["base"] + path)
+        csp = headers.get("Content-Security-Policy", "")
+        assert "default-src 'self'" in csp, path
+        assert "connect-src 'self'" in csp, path
+        assert "script-src 'self'" in csp, path
+
+
+def test_needs_endpoint_is_sample_labelled(live_server):
+    status, _, payload = _get_json(live_server["base"] + "/api/needs")
+    assert status == 200
+    assert payload["sample"] is True
+    assert "SAMPLE DATA" in payload["notice"]
+    assert [n["id"] for n in payload["needs"]] == ["chat", "documents", "fine_tune"]
+    assert payload["context"]["default"] == 8000
+    assert payload["plan"]["sample"] is True
+    assert payload["plan"]["price_usd_month"] == 199
+
+
+def test_catalog_endpoint_computes_fit_for_this_machine(live_server):
+    before = live_server["probe"].calls
+    status, _, payload = _get_json(
+        live_server["base"] + "/api/catalog?need=documents&context=8000"
+    )
+    assert status == 200
+    assert live_server["probe"].calls == before + 1
+    assert payload["sample"] is True
+    assert payload["context_tokens"] == 8000
+    assert payload["counts"] == {
+        "total": 6, "fits": 3, "partial": 2, "wont_fit": 1, "runnable": 5,
+    }
+    by_id = {row["id"]: row for row in payload["models"]}
+    assert by_id["qwen3.5-9b"]["fit"]["verdict"] == "fits"
+    assert by_id["qwen4-35b-a3b"]["fit"]["verdict"] == "streams"
+    assert by_id["deepseek-r1-distill-32b"]["fit"]["verdict"] == "wont_fit"
+    assert payload["machine"]["gpu_name"] == "NVIDIA GeForce RTX 4070 SUPER"
+
+
+def test_catalog_defaults_and_clamps_query(live_server):
+    status, _, payload = _get_json(
+        live_server["base"] + "/api/catalog?need=bogus&context=not-a-number"
+    )
+    assert status == 200
+    assert payload["need"] == "documents"
+    assert payload["context_tokens"] == 8000
+    status, _, payload = _get_json(
+        live_server["base"] + "/api/catalog?need=chat&context=999999"
+    )
+    assert payload["context_tokens"] == 32000
+
+
+def test_catalog_fine_tune_is_empty(live_server):
+    status, _, payload = _get_json(live_server["base"] + "/api/catalog?need=fine_tune")
+    assert status == 200
+    assert payload["models"] == []
+
+
+def test_check_record_endpoint(live_server):
+    status, _, payload = _get_json(
+        live_server["base"] + "/api/check-record?model=qwen4-35b-a3b&context=8000"
+    )
+    assert status == 200
+    assert payload["sample"] is True
+    assert payload["id"] == "CR-SAMPLE-0005"
+    assert payload["sha256"].startswith("sample-")
+    assert payload["run_mode"] == "Streamed — model is larger than 12 GB VRAM"
+    assert len(payload["checks"]) == 7
+
+
+def test_check_record_unknown_model_is_404(live_server):
+    status, headers, payload = _get_json(
+        live_server["base"] + "/api/check-record?model=does-not-exist"
+    )
+    assert status == 404
+    assert headers["Content-Type"].startswith("application/json")
+    assert payload == {"error": "not_found"}
+    status, _, payload = _get_json(live_server["base"] + "/api/check-record")
+    assert status == 404 and payload == {"error": "not_found"}
+
+
+def test_install_endpoint_is_sample(live_server):
+    status, _, payload = _get_json(
+        live_server["base"] + "/api/install?model=qwen4-35b-a3b&need=documents&context=8000"
+    )
+    assert status == 200
+    assert payload["sample"] is True
+    assert "nothing is downloaded" in payload["install_note"]
+    assert len(payload["test_questions"]) == 3
+    assert any(step["key"] == "index" for step in payload["steps"])
+    status, _, payload = _get_json(
+        live_server["base"] + "/api/install?model=nope&need=documents"
+    )
+    assert status == 404 and payload == {"error": "not_found"}
+
+
+def test_deployment_endpoint_is_sample_and_uses_machine(live_server):
+    status, _, payload = _get_json(
+        live_server["base"] + "/api/deployment?model=qwen4-35b-a3b&need=documents&context=8000"
+    )
+    assert status == 200
+    assert payload["sample"] is True
+    assert "SAMPLE DATA" in payload["notice"]
+    assert payload["model"]["sha256"].startswith("sample-")
+    assert payload["measured"]["sample"] is True
+    assert payload["machine"]["gpu_name"] == "NVIDIA GeForce RTX 4070 SUPER"
+    assert payload["acceptance"]["sample"] is True
+    assert payload["plan"]["sample"] is True
+    status, _, payload = _get_json(
+        live_server["base"] + "/api/deployment?model=nope&need=documents"
+    )
+    assert status == 404 and payload == {"error": "not_found"}
+
+
+def test_feed_endpoint_is_sample(live_server):
+    status, _, payload = _get_json(live_server["base"] + "/api/feed?context=8000")
+    assert status == 200
+    assert payload["sample"] is True
+    assert payload["installed"]["sample"] is True
+    assert all(item["sample"] is True for item in payload["items"])
+    assert payload["stats"][2]["value"] == "0"
+    assert "SAMPLE LICENCE" in payload["stats"][3]["sub"]
+    status, _, payload = _get_json(
+        live_server["base"] + "/api/feed?model=does-not-exist"
+    )
+    assert status == 404 and payload == {"error": "not_found"}
+
+
+def test_index_has_all_seven_screens(live_server):
+    status, _, body = _get(live_server["base"] + "/")
+    assert status == 200
+    text = body.decode("utf-8")
+    for route in ("check", "need", "models", "check-record", "install", "deployment", "home"):
+        assert f'data-screen="{route}"' in text, route
+    assert "SAMPLE DATA" in text
+    assert "SAMPLE SIMULATION" in text
+    assert "https://" not in text and "http://" not in text
+
+
+def test_v02_static_script_mentions_new_endpoints(live_server):
+    status, _, body = _get(live_server["base"] + "/app.js")
+    assert status == 200
+    text = body.decode("utf-8")
+    for endpoint in ("/api/needs", "/api/catalog", "/api/check-record",
+                     "/api/install", "/api/deployment", "/api/feed"):
+        assert endpoint in text, endpoint
+    assert "SAMPLE" in text
+    assert "Sample licence — demo only" in text
+
+
+def test_machine_and_catalog_probe_counts_are_separate(live_server):
+    before = live_server["probe"].calls
+    _get(live_server["base"] + "/api/machine")
+    _get(live_server["base"] + "/api/feed")
+    _get(live_server["base"] + "/api/check-record?model=qwen3.5-9b")
+    assert live_server["probe"].calls == before + 3
