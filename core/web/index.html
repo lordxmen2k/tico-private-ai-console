@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<!-- Copyright 2026 Tico Internet LLC — SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tico Private AI Console — Machine check</title>
+<link rel="stylesheet" href="console.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo"></span><div><b>Tico Private AI Console</b><span>Private AI, verified</span></div></div>
+    <nav class="nav">
+      <div class="label">Setup</div>
+      <div class="step active"><span class="n">1</span>Machine check</div>
+      <div class="step later" title="Not in this build yet"><span class="n">2</span>What you need</div>
+      <div class="step later" title="Not in this build yet"><span class="n">3</span>Choose a model</div>
+      <div class="step later" title="Not in this build yet"><span class="n">4</span>Check record</div>
+      <div class="step later" title="Not in this build yet"><span class="n">5</span>Install &amp; wire</div>
+      <div class="step later" title="Not in this build yet"><span class="n">6</span>Deployment record</div>
+    </nav>
+    <div class="sidefoot">
+      <div class="mock">v0.1 · live on this machine</div>
+      <div class="plan">
+        <div class="ptop"><span class="pname">TICO INTERNET</span></div>
+        <div class="tiny">ticointernet.com</div>
+      </div>
+    </div>
+  </aside>
+
+  <header class="topbar">
+    <div class="t">Step 1 of 6 — Machine check</div>
+    <div class="topright">
+      <span class="chip" id="gpuChip"><span class="dot"></span><span id="gpuChipText">reading this machine…</span></span>
+      <span class="chip" id="hostChip">—</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="head">
+      <h2>Machine check</h2>
+      <p class="lead">We read this machine before recommending anything. This step is read-only — nothing is installed or changed.</p>
+    </div>
+
+    <div class="cols a grow">
+      <section class="card">
+        <h3>What we found</h3>
+        <div class="kv" id="facts">
+          <span class="k">Reading…</span><span class="muted">probing this machine</span>
+        </div>
+        <p class="note" id="probeNote"></p>
+      </section>
+
+      <section class="card">
+        <h3>Readiness</h3>
+        <div class="verdict">
+          <span class="verdict-badge" id="verdictLabel">…</span>
+          <p id="verdictText" class="muted">Reading this machine…</p>
+        </div>
+        <div class="tiles" id="tiles"></div>
+
+        <h3 style="margin-top:16px">What this means for you</h3>
+        <div class="kv tight" id="lines"></div>
+        <p class="note" id="basisNote"></p>
+      </section>
+    </div>
+
+    <div class="foot">
+      <span class="muted small" id="footNote">Read-only · nothing installed or changed</span>
+      <div class="btns">
+        <button class="btn ghost" id="rerun" type="button">Re-run probe</button>
+        <button class="btn" type="button" disabled title="Not in this build yet — steps 2–6 are being built">Continue — what do you need?</button>
+      </div>
+    </div>
+  </main>
+</div>
+<script src="app.js" defer></script>
+</body>
+</html>

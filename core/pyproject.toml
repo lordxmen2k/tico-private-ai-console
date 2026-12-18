@@ -1,0 +1,13 @@
+[project]
+name = "tico-console"
+version = "0.1.0"
+description = "Tico Private AI Console — local verification and deployment console for private AI (v0.1: Machine check)."
+requires-python = ">=3.10"
+dependencies = []
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Gerald Enrique Nelson Mc Kenzie", email = "lordxmen2k@gmail.com" }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
