@@ -2,6 +2,8 @@
 
 *A Tico Internet LLC product — ticointernet.com.*
 
+**Repo:** <https://github.com/lordxmen2k/tico-private-ai-console> (private; this folder is the repo root).
+
 The console is split into two folders by licence, so a public release contains only what we
 choose to distribute.
 
