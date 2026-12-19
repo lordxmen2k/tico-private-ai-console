@@ -20,4 +20,10 @@ Thumbs.db
 !.env.example
 *.local
 record-key.txt
+
+# Operator material and hardware shortlists live at the project root, outside
+# this repository. Never stage, commit or push anything under issuer/ or
+# hardware/ — the hardware shortlist deliberately carries real vendor names
+# and prices. Both stay untracked here too, in case a copy is made.
 issuer/
+hardware/
