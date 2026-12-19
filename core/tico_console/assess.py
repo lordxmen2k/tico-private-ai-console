@@ -12,6 +12,8 @@ The thresholds are product rules, kept simple and documented in README.md.
 
 from __future__ import annotations
 
+from .probe import scope_from_machine
+
 READY_MIN_VRAM_MB = 6000          # below this a GPU cannot serve useful models
 READY_MEDIUM_VRAM_MB = 10000      # 10 GB+: 7B-14B fully on GPU
 READY_LARGE_VRAM_MB = 16000       # 16 GB+: 14B-32B fully on GPU
@@ -122,24 +124,60 @@ def _mount_label(mount: str) -> str:
     return mount
 
 
-def _tiles(ram_gb: float, vram_mb: int, target: dict | None) -> list[dict]:
+def _tiles(ram_gb: float, vram_mb: int, target: dict | None,
+           container: bool = False) -> list[dict]:
+    suffix = " · container view" if container else ""
     tiles = [
-        {"value": _fmt_gpu_gb(vram_mb) if vram_mb else "none", "label": "GPU memory"},
-        {"value": f"{round(ram_gb):,} GB" if ram_gb else "—", "label": "System RAM"},
+        {"value": _fmt_gpu_gb(vram_mb) if vram_mb else "none",
+         "label": "GPU memory" + suffix},
+        {"value": f"{round(ram_gb):,} GB" if ram_gb else "—",
+         "label": "System RAM" + suffix},
     ]
     if target is not None:
         tiles.append({
             "value": f"{round(target.get('free_gb') or 0):,} GB",
-            "label": f"Free disk on {_mount_label(str(target.get('mount', '?')))}",
+            "label": f"Free disk on {_mount_label(str(target.get('mount', '?')))}{suffix}",
         })
     else:
-        tiles.append({"value": "—", "label": "Free disk"})
+        tiles.append({"value": "—", "label": "Free disk" + suffix})
     return tiles
+
+
+def _container_headline(text: str) -> str:
+    rewritten = str(text or "").replace("This machine", "This container").replace(
+        "this machine", "this container"
+    )
+    return (
+        "Container only — " + rewritten +
+        " These facts describe the container, not the host machine."
+    )
+
+
+def _container_lines(lines) -> list[tuple[str, str]]:
+    """Scope every advice line to the container; never advise a hardware upgrade."""
+    out: list[tuple[str, str]] = []
+    for key, value in lines:
+        if key.lower() == "upgrade":
+            out.append((
+                "Hardware note",
+                "Not assessed from inside the container — check the host's GPU "
+                "before any hardware decision (container only)",
+            ))
+        else:
+            out.append((key, value + " — container only"))
+    out.append((
+        "Scope",
+        "Applies to the container only — machine ID, GPU, storage, CPU, memory and "
+        "runtimes are the container's view, not the host machine.",
+    ))
+    return out
 
 
 def assess(machine: dict) -> dict:
     """Turn a machine snapshot into the Machine check verdict and copy."""
     machine = machine or {}
+    scope = scope_from_machine(machine)
+    in_container = scope["kind"] == "container"
     gpus = machine.get("gpus") or []
     best_gpu = max(gpus, key=lambda g: g.get("vram_mb") or 0) if gpus else None
     vram_mb = int((best_gpu or {}).get("vram_mb") or 0)
@@ -164,19 +202,33 @@ def assess(machine: dict) -> dict:
         verdict, tier = "not_ready", "not_ready"
 
     copy = _TIERS[tier]
+    label = {
+        "ready": "READY",
+        "partial": "PARTIAL",
+        "not_ready": "NOT READY",
+        "unsupported": "UNSUPPORTED",
+    }[verdict]
+    headline = copy["headline"]
+    line_pairs = list(copy["lines"])
+    basis = BASIS
+    if in_container:
+        label = label + " · CONTAINER ONLY"
+        headline = _container_headline(headline)
+        line_pairs = _container_lines(line_pairs)
+        basis = (
+            "Container only — " + BASIS +
+            " These facts describe the container, not the host machine."
+        )
     return {
         "verdict": verdict,
-        "label": {
-            "ready": "READY",
-            "partial": "PARTIAL",
-            "not_ready": "NOT READY",
-            "unsupported": "UNSUPPORTED",
-        }[verdict],
+        "label": label,
         "badge_class": _VERDICT_CLASS[verdict],
         "tier": tier,
-        "headline": copy["headline"],
-        "tiles": _tiles(ram_gb, vram_mb, target),
-        "lines": [{"key": k, "value": v} for k, v in copy["lines"]],
-        "basis": BASIS,
+        "headline": headline,
+        "tiles": _tiles(ram_gb, vram_mb, target, container=in_container),
+        "lines": [{"key": k, "value": v} for k, v in line_pairs],
+        "basis": basis,
+        "scope": scope,
+        "scope_warning": scope["warning"],
         "measured": False,
     }

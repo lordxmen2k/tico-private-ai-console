@@ -9,7 +9,7 @@ choose to distribute.
 
 | Folder | Licence | Contents | Distributed publicly? |
 |---|---|---|---|
-| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: live machine probe + readiness, and the eleven-screen console (v0.6: real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image; labelled synthetic fixture fallback), tests | Yes |
+| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: live machine probe + readiness, and the eleven-screen console (v0.6: real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image with container-scope notice, labelled synthetic fixture fallback), tests | Yes |
 | [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional feed, optional `runtime.json`, optional `record-key.txt`, optional `docsearch.json`, re-check report, results and documents folder. **Git-ignored — never committed.** | No |
 | [`pro/`](pro/README.md) | **Proprietary commercial EULA** (`pro/LICENSE-EULA.md`) | Paid modules — verification feed client, scheduler/Ultra features, reports, licence gate, team console. **None built yet.** | No |
 
@@ -40,7 +40,7 @@ python -m tico_console --recheck                 # re-verify every pinned model 
 python -m tico_console --verify-record FILE.json # recompute a record's HMAC-SHA256 tag
 ```
 
-Tests: `cd core` then `python -m pytest -q` (244 pass).
+Tests: `cd core` then `python -m pytest -q` (255 pass).
 
 ## Container image (v0.6)
 
@@ -59,6 +59,15 @@ Inside the container (workdir `/app/console/core`) run the suite with `python -m
 the runtime-screen smoke check with `python tests/container_smoke.py` — the smoke check uses a
 synthetic data directory and the loopback test stub in the same container; no real runtime or
 model file is downloaded.
+
+**Container scope (v0.6.1).** The console detects that it is running inside a container (marker
+file `/.dockerenv` or `/run/.containerenv`, container tokens in `/proc/1/cgroup` or
+`/proc/self/cgroup`, or the override `TICO_CONSOLE_SCOPE=container` / `TICO_CONSOLE_SCOPE=host`).
+Inside a container the Machine check screen shows an amber banner saying the facts describe the
+container, not the host machine, marks machine ID, GPU, storage, runtimes, CPU and memory as the
+container's view, and its verdict and advice state that they apply to the container only — it does
+not recommend a hardware upgrade for the host. Check and deployment records carry `probe_scope`
+and `scope_warning`. On a host run the banner is hidden and the screen is unchanged.
 
 **Keyed authentication, not a public signature.** The standard library cannot make public
 signatures, so check records and deployment records carry keyed authentication (HMAC-SHA256) over

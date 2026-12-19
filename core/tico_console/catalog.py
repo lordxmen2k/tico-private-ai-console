@@ -20,6 +20,7 @@ import copy
 
 from . import product, recordauth, sample_data
 from .assess import assess
+from .probe import scope_from_machine
 
 DEFAULT_MODEL_ID = "kestrel-4-35b-a3b"
 
@@ -115,6 +116,7 @@ def _free_disk_gb(machine: dict | None) -> float:
 def machine_summary(machine: dict | None) -> dict:
     machine = machine or {}
     gpu = best_gpu(machine)
+    scope = scope_from_machine(machine)
     return {
         "hostname": machine.get("hostname") or "",
         "system": machine.get("system") or "",
@@ -124,6 +126,9 @@ def machine_summary(machine: dict | None) -> dict:
         "ram_gb": round(_ram_gb(machine), 1),
         "free_disk_gb": _free_disk_gb(machine),
         "has_gpu": gpu is not None and bool(gpu.get("vram_mb")),
+        "scope": scope,
+        "scope_kind": scope["kind"],
+        "scope_warning": scope["warning"],
     }
 
 
@@ -289,6 +294,9 @@ def check_record(model_id: str | None, machine: dict | None = None,
     record["verified"] = True
     record["install_allowed"] = fit["verdict"] != "wont_fit"
     record["refusal_reason"] = None if record["install_allowed"] else f"Refused: {fit['detail']} on this machine."
+    scope = scope_from_machine(machine)
+    record["probe_scope"] = scope
+    record["scope_warning"] = scope["warning"]
     record["authentication"] = recordauth.sample_authentication("check")
     return record
 
@@ -448,6 +456,7 @@ def deployment_record(model_id: str | None, need: str | None,
     questions = copy.deepcopy(
         sample_data.TEST_QUESTIONS["documents" if need_id == "documents" else "chat"]
     )
+    scope = scope_from_machine(machine)
 
     return {
         **fixture_fields(),
@@ -456,6 +465,8 @@ def deployment_record(model_id: str | None, need: str | None,
         "blocked": False,
         "client": copy.deepcopy(sample_data.CLIENT),
         "machine": summary,
+        "probe_scope": scope,
+        "scope_warning": scope["warning"],
         "assessment": {
             "label": assessment["label"],
             "tier": assessment["tier"],

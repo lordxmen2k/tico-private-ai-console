@@ -123,6 +123,25 @@ container does not reach a runtime in another container. No screenshots were add
 the captures in this folder remain the earlier stub, fixture and demo-data captures disclosed
 above.
 
+## Container scope verification (19 Dec 2026, v0.6.1)
+
+The console now reports whether it is running inside a container. Detection is standard library
+only and needs no root: a marker file (`/.dockerenv`, `/run/.containerenv`), container tokens in
+`/proc/1/cgroup` or `/proc/self/cgroup`, or the override `TICO_CONSOLE_SCOPE=container` /
+`TICO_CONSOLE_SCOPE=host`. The scope reason names only the marker found, never a container or host
+identity. In container scope the Machine check screen shows an amber banner, marks host-dependent
+facts as the container's view, and states that the verdict and advice apply to the container only
+(the hardware line says no hardware decision can be made from inside the container instead of
+recommending an upgrade). Check and deployment records carry `probe_scope` and `scope_warning`,
+covered by the keyed authentication tag. On a host run there is no banner and the screen is
+unchanged.
+
+Verified in the rebuilt container image: the suite passed inside the container (**255 tests**) and
+the in-container smoke check now asserts that the machine check API and the UI index report
+container scope. The host run was checked separately and reports `scope.kind: "host"` with no
+banner. No screenshot was added for this change; it is covered by tests and the container run's
+recorded output. Run identities, container IDs and hostnames are not recorded here.
+
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 
 The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic

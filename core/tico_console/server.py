@@ -52,7 +52,7 @@ from . import (
     sample_data,
 )
 from .assess import assess
-from .probe import collect_machine
+from .probe import collect_machine, scope_from_machine
 
 DEFAULT_PORT = 8788
 HOST = "127.0.0.1"
@@ -247,14 +247,22 @@ def create_server(
                 })
             if path == "/api/machine":
                 machine = probe_fn()
+                scope = scope_from_machine(machine)
+                in_container = scope["kind"] == "container"
                 return self._json(200, {
                     "machine": machine,
                     "assessment": assess_fn(machine),
+                    "scope": scope,
                     "sample": False,
                     "mode": mode,
                     "data_source": "probe",
                     "data_source_label": product.SOURCE_LABELS["probe"],
-                    "notice": "LIVE PROBE — read-only facts read from this machine just now.",
+                    "notice": (
+                        "LIVE PROBE — read-only facts read from this container just now "
+                        "(container scope — not the host machine)."
+                        if in_container else
+                        "LIVE PROBE — read-only facts read from this machine just now."
+                    ),
                 })
             if path == "/api/needs":
                 if local:

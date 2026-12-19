@@ -40,9 +40,95 @@ _OS_LABELS = {
 
 _GPU_LABEL = "Local GPU"
 
+# --------------------------------------------------------------------------- #
+# Container scope detection (read-only, standard library, no root)
+# --------------------------------------------------------------------------- #
+
+SCOPE_HOST = "host"
+SCOPE_CONTAINER = "container"
+SCOPE_ENV = "TICO_CONSOLE_SCOPE"
+CONTAINER_MARKER_FILES = ("/.dockerenv", "/run/.containerenv")
+CGROUP_FILES = ("/proc/1/cgroup", "/proc/self/cgroup")
+_CGROUP_MARKERS = ("docker", "containerd", "kubepods", "libpod", "lxc", "podman")
+CONTAINER_SCOPE_WARNING = (
+    "These facts describe the container, not the host machine. Machine ID, GPU, "
+    "storage, runtimes, CPU and memory are the container's view; the readiness "
+    "verdict and advice apply to the container only."
+)
+
 
 def _now_iso() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def scope_for(kind: str, reason: str) -> dict:
+    """Build the scope object exposed by the probe, API and records."""
+    in_container = kind == SCOPE_CONTAINER
+    return {
+        "kind": SCOPE_CONTAINER if in_container else SCOPE_HOST,
+        "label": "Container" if in_container else "Host",
+        "in_container": in_container,
+        "reason": reason,
+        "warning": CONTAINER_SCOPE_WARNING if in_container else "",
+    }
+
+
+def parse_cgroup_container_marker(text: str) -> str | None:
+    """Return the container marker token found in cgroup text, or ``None``."""
+    low = (text or "").lower()
+    for token in _CGROUP_MARKERS:
+        if token in low:
+            return token
+    return None
+
+
+def _read_proc_text(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read(65536)
+    except OSError:
+        return ""
+
+
+def detect_scope(env=None, *, path_exists=None, read_text=None) -> dict:
+    """Detect whether the console is running inside a container.
+
+    Markers checked, in order: the environment override
+    ``TICO_CONSOLE_SCOPE=container|host``, a container marker file
+    (``/.dockerenv``, ``/run/.containerenv``), then container tokens in
+    ``/proc/1/cgroup`` or ``/proc/self/cgroup``. The reason names the marker
+    found and never includes a container or host identity.
+    """
+    env_map = os.environ if env is None else env
+    exists = os.path.exists if path_exists is None else path_exists
+    reader = _read_proc_text if read_text is None else read_text
+
+    override = str(env_map.get(SCOPE_ENV) or "").strip().lower()
+    if override == SCOPE_CONTAINER:
+        return scope_for(SCOPE_CONTAINER, f"environment override: {SCOPE_ENV}=container")
+    if override == SCOPE_HOST:
+        return scope_for(SCOPE_HOST, f"environment override: {SCOPE_ENV}=host")
+
+    for marker in CONTAINER_MARKER_FILES:
+        if exists(marker):
+            return scope_for(SCOPE_CONTAINER, f"container marker: {marker}")
+    for cgroup in CGROUP_FILES:
+        if parse_cgroup_container_marker(reader(cgroup)):
+            return scope_for(SCOPE_CONTAINER, f"container marker: {cgroup}")
+    return scope_for(SCOPE_HOST, "no container marker found")
+
+
+def scope_from_machine(machine: dict | None) -> dict:
+    """Return the probe scope from a machine snapshot (host when absent)."""
+    scope = (machine or {}).get("scope") if isinstance(machine, dict) else None
+    if isinstance(scope, dict) and scope.get("kind") in (SCOPE_HOST, SCOPE_CONTAINER):
+        kind = scope["kind"]
+        reason = str(scope.get("reason") or (
+            "container marker found" if kind == SCOPE_CONTAINER
+            else "no container marker found"
+        ))
+        return scope_for(kind, reason)
+    return scope_for(SCOPE_HOST, "no container marker found")
 
 
 # --------------------------------------------------------------------------- #
@@ -302,7 +388,9 @@ def collect_machine() -> dict:
           "gpus": [{"name", "vram_mb", "vram_gb", "driver"}],
           "disks": [{"mount", "free_gb", "total_gb"}],
           "runtimes": {"runestone": bool, "containerkit": bool},
-          "elevated": bool
+          "elevated": bool,
+          "scope": {"kind": "host" | "container", "label", "in_container",
+                    "reason", "warning"}
         }
     """
     kind = platform_kind()
@@ -352,4 +440,5 @@ def collect_machine() -> dict:
             "containerkit": shutil.which("containerkit") is not None,
         },
         "elevated": bool(info.get("elevated")),
+        "scope": detect_scope(),
     }

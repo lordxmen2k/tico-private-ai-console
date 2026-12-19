@@ -1,4 +1,4 @@
-# Tico Private AI Console — core (v0.6: container image, keyed authentication, re-check, BM25 retrieval)
+# Tico Private AI Console — core (v0.6: container image with container-scope notice, keyed authentication, re-check, BM25 retrieval)
 
 A Tico Internet LLC product · ticointernet.com
 
@@ -47,17 +47,32 @@ runs the server as a non-root user (`uid 10001`), keeps `console/data` as a moun
 `127.0.0.1` only. The runtime rule is unchanged: `runtime.py` still accepts loopback addresses
 only, so a runtime in another container is never reached.
 
+v0.6.1 makes the console state plainly when it is running inside a container, so container facts
+are never mistaken for host facts. Detection is stdlib-only and non-root: a container marker file
+(`/.dockerenv`, `/run/.containerenv`), container tokens in `/proc/1/cgroup` or
+`/proc/self/cgroup`, or the explicit environment override `TICO_CONSOLE_SCOPE=container` /
+`TICO_CONSOLE_SCOPE=host` (unset or unknown → auto-detect). The probe snapshot exposes
+`scope: {kind, label, in_container, reason, warning}` — the reason names only the marker found,
+never a container or host identity. In container scope the Machine check screen shows an amber
+banner ("these facts describe the container, not the host machine"), marks host-dependent facts
+(machine ID, GPU, storage, runtimes, CPU, memory) as `container view`, and its verdict and advice
+say they apply to the container only — the hardware note says no hardware decision can be made
+from inside the container instead of recommending a hardware upgrade. Check and deployment records
+carry `probe_scope` and `scope_warning` (covered by the keyed authentication tag). On a host run
+there is no banner and the screen is unchanged (`scope.kind: "host"`).
+
 ## Status
 
-- **Built and tested (v0.6.0):** 244 tests. All eleven screens from v0.3/v0.4 remain; v0.5 adds
+- **Built and tested (v0.6.1):** 255 tests. All eleven screens from v0.3/v0.4 remain; v0.5 adds
   keyed authentication of check/deployment records + verify path + tamper detection (4, 6), the
   `--recheck` command with a deployment-record section (6), and BM25 + phrase-boost retrieval with
   configurable limits, the minimum-score no-support gate and UNGROUNDED marking (9, 11, 6). v0.5.3
   adds the marker-only state: an answer that cites a chunk but leaves fewer than three words of
   prose after `[n]` markers are removed is **marker only — no answer text** (amber, citations still
   listed) and keeps the acceptance test INCOMPLETE. v0.6 adds the container image, the explicit
-  `--host 0.0.0.0` container opt-in and the in-container smoke script. Every screen states its
-  data source.
+  `--host 0.0.0.0` container opt-in and the in-container smoke script. v0.6.1 adds container-scope
+  detection and the container-only notice on the Machine check screen and in records. Every screen
+  states its data source.
 - **Not built:** public-key signatures (stdlib has no signing primitives; keyed HMAC-SHA256 only),
   starting or stopping the runtime (you start it; the console only talks to it), model download,
   fine-tuning (hand-off only), licence / entitlement gate, a scheduling daemon for re-checks (the
@@ -440,8 +455,8 @@ measurements on the machine.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.6.0"}` |
-| `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "data_source": "probe"}` — fresh probe each call |
+| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.6.1"}` |
+| `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "scope": <scope>, "data_source": "probe"}` — fresh probe each call; `scope` is `{kind, label, in_container, reason, warning}` (`container` or `host`) |
 | `GET /api/needs` | needs + context spec + plan/client (`data_source: "local"` or `"fixture"`) |
 | `GET /api/catalog?need=&context=` | catalogue with fit against this machine (`data_source`, `mode`, `counts`, `models`) |
 | `GET /api/check-record?model=&context=[&file=]` | local: record computed from the actual file + `authentication` block (authenticated tag or UNAUTHENTICATED with reason); fixture: sample record + sample UNAUTHENTICATED block (404 unknown model) |
@@ -475,10 +490,17 @@ cd console/core
 python -m pytest -q
 ```
 
-**244 tests**:
+**255 tests**:
 
 - `test_probe.py` / `test_assess.py` — pure parsers, generic hardware labels, live probe against
   this host, every readiness tier boundary, synthetic copy.
+- `test_container_scope.py` — container-scope detection with simulated marker files present and
+  absent (`/.dockerenv`, `/run/.containerenv`), cgroup token matching, the `TICO_CONSOLE_SCOPE`
+  override in both directions, the probe snapshot carrying `scope`, container-scoped assessment
+  (label, headline, tiles, lines, hardware note, basis) versus unchanged host assessment, the
+  `/api/machine` payload carrying scope and container notice, and check/deployment/local records
+  carrying `probe_scope` and `scope_warning` with the authentication tag covering tamper edits to
+  them.
 - `test_sample_data.py` — fixture objects are flagged; hashes/commits/records are obviously fake;
   static product options are separate.
 - `test_catalog.py` — fit boundaries at 8/12/24 GB, context slider boundary, no-GPU/disk/RAM
@@ -526,8 +548,8 @@ python -m pytest -q
   `runtime.py` may import a network client (and it must stay loopback-only: `LOOPBACK_HOSTS`,
   `ProxyHandler({})`, `_RefuseRedirect`, `require_loopback`), no third-party vendor names in core
   code/UI, no external URLs or `XMLHttpRequest`/`WebSocket` in `web/`, every `fetch(` call passes
-  the `path` variable, fixture data isolated to `sample_data.py`, and `--host 0.0.0.0` is an
-  explicit opt-in.
+  the `path` variable, fixture data isolated to `sample_data.py`, `--host 0.0.0.0` is an
+  explicit opt-in, and the web UI carries the container-scope banner copy and `probe_scope`.
 
 `tests/container_smoke.py` is a runnable check (not collected by pytest): it creates a synthetic
 data directory in a temporary folder, starts `FakeRuntime` on `127.0.0.1`, starts the real server
@@ -573,8 +595,8 @@ console/
       index.html         all eleven screens (single-page, hash routes)
       app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens
       console.css        shared styles (same palette as ../../mockups)
-    tests/               pytest suite (244 tests) + container_smoke.py (loopback stub smoke check)
-    verification/        screen captures (v0.3 + v0.4 + v0.5)
+    tests/               pytest suite (255 tests) + container_smoke.py (loopback stub smoke check)
+    verification/        screen captures (v0.3 + v0.4 + v0.5) and run notes (incl. container scope)
     pyproject.toml       metadata + pytest config (no runtime dependencies)
     LICENSE              Apache-2.0
   Dockerfile           container image: non-root user, data volume, Python slim base + pytest

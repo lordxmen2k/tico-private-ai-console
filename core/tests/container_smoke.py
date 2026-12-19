@@ -112,6 +112,25 @@ def main() -> int:
         check("UI index served with all screens",
               status == 200 and 'data-screen="chat"' in html and 'data-screen="acceptance"' in html)
 
+        status, machine_payload = _json(base + "/api/machine")
+        machine_scope = (machine_payload.get("machine") or {}).get("scope") or {}
+        api_scope = machine_payload.get("scope") or {}
+        assessment = machine_payload.get("assessment") or {}
+        check("machine check API reports container scope",
+              status == 200 and machine_scope.get("kind") == "container"
+              and machine_scope.get("in_container") is True
+              and str(machine_scope.get("reason") or "").startswith("container marker")
+              and api_scope.get("kind") == "container"
+              and (assessment.get("scope") or {}).get("kind") == "container"
+              and "CONTAINER ONLY" in str(assessment.get("label") or "")
+              and "container" in str(machine_payload.get("notice") or "").lower()
+              and "host" in str(machine_scope.get("warning") or "").lower(),
+              machine_scope.get("reason"))
+        status, app_js = _request(base + "/app.js")
+        check("UI index reports container scope",
+              status == 200 and 'id="scopeBanner"' in html
+              and "CONTAINER SCOPE" in app_js and "container view" in app_js)
+
         status, runtime_state = _json(base + "/api/runtime?model=demo-7b")
         check("runtime configured on loopback stub",
               status == 200 and runtime_state.get("configured") is True

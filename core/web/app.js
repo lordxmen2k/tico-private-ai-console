@@ -128,6 +128,38 @@
     parent.appendChild(value);
   }
 
+  function recordScope(data) {
+    if (!data) return null;
+    if (data.probe_scope && data.probe_scope.kind) return data.probe_scope;
+    if (data.scope && data.scope.kind) return data.scope;
+    if (data.machine && data.machine.scope && data.machine.scope.kind) return data.machine.scope;
+    if (data.assessment && data.assessment.scope && data.assessment.scope.kind) {
+      return data.assessment.scope;
+    }
+    return null;
+  }
+
+  function containerScope(data) {
+    const scope = recordScope(data);
+    return Boolean(scope && scope.kind === "container");
+  }
+
+  function scopeWarningText(scope) {
+    return (scope && scope.warning) ||
+      "These facts describe the container, not the host machine. Machine ID, GPU, " +
+      "storage, runtimes, CPU and memory are the container's view; the readiness " +
+      "verdict and advice apply to the container only.";
+  }
+
+  function appendScopeWarning(parent, data) {
+    if (!containerScope(data)) return null;
+    const box = el("div", "note-box warn-note scope-warning");
+    box.appendChild(el("b", null, "CONTAINER SCOPE —"));
+    box.appendChild(document.createTextNode(" " + scopeWarningText(recordScope(data))));
+    parent.appendChild(box);
+    return box;
+  }
+
   function fmtGb(value) {
     if (value === null || value === undefined) return "—";
     if (value >= 100) return Math.round(value).toLocaleString("en-US") + " GB";
@@ -422,8 +454,13 @@
     let head = "STATIC OPTIONS";
     let body = "console product copy — not client data.";
     if (kind === "probe") {
-      head = "LIVE PROBE";
-      body = "read-only facts read from this machine just now. No fixture data on this screen.";
+      if (containerScope(payload)) {
+        head = "LIVE PROBE · CONTAINER";
+        body = "read-only facts read from this container just now — container scope, not the host machine. No fixture data on this screen.";
+      } else {
+        head = "LIVE PROBE";
+        body = "read-only facts read from this machine just now. No fixture data on this screen.";
+      }
     } else if (kind === "fixture") {
       head = "SYNTHETIC FIXTURE";
       body = (payload && payload.notice) || "placeholder content — not real data.";
@@ -449,13 +486,15 @@
 
   function updateMachineChips(machine) {
     const gpu = bestGpu((machine || {}).gpus || []);
+    const inContainer = Boolean(machine && machine.scope && machine.scope.kind === "container");
     const chip = $("gpuChip");
     const dot = chip.querySelector(".dot");
     if (gpu) {
-      $("gpuChipText").textContent = shortGpuName(gpu.name) + " · " + fmtGb(gpu.vram_gb);
+      $("gpuChipText").textContent = shortGpuName(gpu.name) + " · " + fmtGb(gpu.vram_gb) +
+        (inContainer ? " · container" : "");
       dot.className = "dot";
     } else {
-      $("gpuChipText").textContent = "No GPU detected";
+      $("gpuChipText").textContent = inContainer ? "No GPU in container" : "No GPU detected";
       dot.className = "dot warn";
     }
   }
@@ -465,7 +504,10 @@
     updateSourceChip();
 
     const host = machinePayload && machinePayload.machine ? machinePayload.machine.hostname : "";
-    if (appMode === "local") {
+    const inContainer = containerScope(machinePayload);
+    if (inContainer) {
+      $("hostChip").textContent = (host || "container") + " · container";
+    } else if (appMode === "local") {
       $("hostChip").textContent = (host || "this machine") + " · local data";
     } else if (route === "check") {
       $("hostChip").textContent = (host || "this machine") + " · this machine";
@@ -528,9 +570,27 @@
     const gpu = bestGpu(gpus);
     const disks = machine.disks || [];
     const runtimes = machine.runtimes || {};
+    const scope = recordScope({ machine: machine, assessment: assessment });
+    const inContainer = Boolean(scope && scope.kind === "container");
+    const scopeBanner = $("scopeBanner");
+    if (scopeBanner) {
+      if (inContainer) {
+        scopeBanner.hidden = false;
+        clear(scopeBanner);
+        scopeBanner.appendChild(el("b", null, "CONTAINER SCOPE —"));
+        scopeBanner.appendChild(document.createTextNode(" " + scopeWarningText(scope)));
+      } else {
+        scopeBanner.hidden = true;
+        clear(scopeBanner);
+      }
+    }
 
     const facts = $("facts");
     clear(facts);
+
+    const machineIdNodes = [machine.hostname || "unknown"];
+    if (inContainer) machineIdNodes.push(pill("container view", "warn"));
+    addRow(facts, "Machine ID", machineIdNodes);
 
     addRow(facts, "Operating system", [
       (os.name || "Unknown") + " · " + (os.arch || "unknown") + " ",
@@ -542,36 +602,57 @@
       const vram = gpu.vram_mb
         ? Number(gpu.vram_mb).toLocaleString("en-US") + " MB VRAM"
         : "VRAM unknown";
-      addRow(facts, "GPU", [name + " · " + vram + " ", pill("OK", "ok")]);
-      if (gpu.driver) addRow(facts, "Driver", [gpu.driver + " ", pill("GPU driver present", "ok")]);
-      else addRow(facts, "Driver", ["not reported"]);
+      const gpuNodes = [name + " · " + vram + " ", pill("OK", "ok")];
+      if (inContainer) gpuNodes.push(pill("container view", "warn"));
+      addRow(facts, "GPU", gpuNodes);
+      if (gpu.driver) {
+        const driverNodes = [gpu.driver + " ", pill("GPU driver present", "ok")];
+        if (inContainer) driverNodes.push(pill("container view", "warn"));
+        addRow(facts, "Driver", driverNodes);
+      } else {
+        addRow(facts, "Driver", ["not reported"]);
+      }
     } else {
-      addRow(facts, "GPU", ["No GPU detected ", pill("CPU only", "warn")]);
+      const gpuNodes = [
+        inContainer ? "No GPU detected in container " : "No GPU detected ",
+        pill("CPU only", "warn"),
+      ];
+      if (inContainer) gpuNodes.push(pill("container view", "warn"));
+      addRow(facts, "GPU", gpuNodes);
     }
 
-    addRow(facts, "CPU", [(cpu.model || "unknown") + " · " + (cpu.logical_cores || 0) + " logical cores"]);
-    addRow(facts, "Memory", [machine.memory_gb ? machine.memory_gb + " GB RAM" : "unknown"]);
+    const cpuNodes = [(cpu.model || "unknown") + " · " + (cpu.logical_cores || 0) + " logical cores"];
+    if (inContainer) cpuNodes.push(pill("container view", "warn"));
+    addRow(facts, "CPU", cpuNodes);
+
+    const memoryNodes = [machine.memory_gb ? machine.memory_gb + " GB RAM" : "unknown"];
+    if (inContainer) memoryNodes.push(pill("container view", "warn"));
+    addRow(facts, "Memory", memoryNodes);
 
     if (disks.length) {
       const sorted = disks.slice().sort((a, b) => (b.free_gb || 0) - (a.free_gb || 0));
       const target = sorted[0];
-      addRow(facts, "Storage", [
+      const storageNodes = [
         target.mount + " — " + fmtGb(target.free_gb) + " free of " + fmtGb(target.total_gb) + " ",
         pill("model target", "ok"),
-      ]);
+      ];
+      if (inContainer) storageNodes.push(pill("container view", "warn"));
+      addRow(facts, "Storage", storageNodes);
       if (sorted.length > 1) {
         addRow(facts, "Other volumes", [
           sorted.slice(1).map((d) => d.mount + " " + fmtGb(d.free_gb) + " free").join(" · "),
         ]);
       }
     } else {
-      addRow(facts, "Storage", ["no mounted disk reported"]);
+      addRow(facts, "Storage", [inContainer ? "no mounted disk reported (container view)" : "no mounted disk reported"]);
     }
 
-    addRow(facts, "Runtimes", [
+    const runtimeNodes = [
       "Runestone: " + (runtimes.runestone ? "installed" : "not installed") +
       " · ContainerKit: " + (runtimes.containerkit ? "detected" : "not found"),
-    ]);
+    ];
+    if (inContainer) runtimeNodes.push(pill("container view", "warn"));
+    addRow(facts, "Runtimes", runtimeNodes);
 
     addRow(
       facts,
@@ -583,8 +664,10 @@
 
     const when = machine.captured_at ? new Date(machine.captured_at) : null;
     $("probeNote").textContent = when
-      ? "Probe ran at " + when.toLocaleTimeString() + " · read-only, nothing written to disk"
-      : "Read-only probe · nothing written to disk";
+      ? "Probe ran at " + when.toLocaleTimeString() + " · read-only, nothing written to disk" +
+        (inContainer ? " · container scope — not the host machine" : "")
+      : "Read-only probe · nothing written to disk" +
+        (inContainer ? " · container scope — not the host machine" : "");
 
     const label = $("verdictLabel");
     label.textContent = assessment.label || "—";
@@ -905,6 +988,7 @@
       verified ? "ok" : "bad"
     ));
     main.appendChild(head);
+    appendScopeWarning(main, data);
 
     const kv = el("div", "kv tight");
     const sourceNode = el("span", "mono", data.source);
@@ -1250,6 +1334,7 @@
     docTop.appendChild(pill("NOT VERIFIED", "bad"));
     doc.appendChild(docTop);
     doc.appendChild(el("h4", null, "Deployment record — not created"));
+    appendScopeWarning(doc, data);
 
     const blocked = el("div", "blocked");
     blocked.style.marginTop = "8px";
@@ -1297,9 +1382,13 @@
     doc.appendChild(docTop);
 
     doc.appendChild(el("h4", null, "Private AI Deployment Record"));
+    const localContainer = containerScope(data);
     doc.appendChild(el("p", "doc-sub",
-      data.client.name + " · machine " + data.client.machine_id + " · " + data.date + " · record " + data.record_id
+      data.client.name + " · machine " + data.client.machine_id +
+      (localContainer ? " (container view)" : "") +
+      " · " + data.date + " · record " + data.record_id
     ));
+    appendScopeWarning(doc, data);
 
     const measured = data.measured || {};
     const recheck = data.recheck || {};
@@ -1466,9 +1555,13 @@
     doc.appendChild(docTop);
 
     doc.appendChild(el("h4", null, "Private AI Deployment Record"));
+    const fixtureContainer = containerScope(data);
     doc.appendChild(el("p", "doc-sub",
-      data.client.name + " · machine " + data.client.machine_id + " · " + data.date + " · record " + data.record_id
+      data.client.name + " · machine " + data.client.machine_id +
+      (fixtureContainer ? " (container view)" : "") +
+      " · " + data.date + " · record " + data.record_id
     ));
+    appendScopeWarning(doc, data);
 
     const measured = data.measured;
     const kv = el("div", "kv tight");
@@ -1649,7 +1742,9 @@
 
     const machineCard = $("homeMachine");
     clear(machineCard);
-    machineCard.appendChild(el("h3", null, "This machine"));
+    const homeContainer = containerScope(data);
+    machineCard.appendChild(el("h3", null, homeContainer ? "This container (not the host)" : "This machine"));
+    if (homeContainer) appendScopeWarning(machineCard, data);
 
     if (data.sparkline_points) {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -1685,8 +1780,8 @@
 
     const m = data.machine || {};
     const gpuText = m.gpu_name
-      ? shortGpuName(m.gpu_name) + " · " + fmtGb(m.vram_gb) + " (this machine)"
-      : "No GPU detected (this machine)";
+      ? shortGpuName(m.gpu_name) + " · " + fmtGb(m.vram_gb) + (homeContainer ? " (container view)" : " (this machine)")
+      : (homeContainer ? "No GPU detected (container view)" : "No GPU detected (this machine)");
     const kv = el("div", "kv tight");
     kvRows(kv, [
       ["Model loaded", [m.model_loaded || "not tracked"]],

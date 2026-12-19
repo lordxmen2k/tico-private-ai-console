@@ -237,3 +237,14 @@ def test_cli_host_bind_is_an_explicit_container_opt_in():
     with pytest.raises(SystemExit) as caught:
         main(["--host", "not-a-bind-address"])
     assert caught.value.code == 2
+
+
+def test_web_ui_has_container_scope_copy():
+    index = (WEB / "index.html").read_text(encoding="utf-8")
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    css = (WEB / "console.css").read_text(encoding="utf-8")
+    assert 'id="scopeBanner"' in index
+    assert "CONTAINER SCOPE" in js
+    assert "container view" in js
+    assert "probe_scope" in js
+    assert ".scope-banner" in css
