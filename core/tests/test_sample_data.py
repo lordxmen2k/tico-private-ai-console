@@ -1,6 +1,6 @@
 # Copyright 2026 Tico Internet LLC
 # SPDX-License-Identifier: Apache-2.0
-from tico_console import sample_data
+from tico_console import product, sample_data
 
 
 def test_sample_flag_and_notice_are_explicit():
@@ -8,17 +8,20 @@ def test_sample_flag_and_notice_are_explicit():
     assert "SAMPLE DATA" in sample_data.SAMPLE_NOTICE
     assert "not a real" in sample_data.SAMPLE_NOTICE.lower() or "no real" in sample_data.SAMPLE_NOTICE.lower()
     assert "SAMPLE" in sample_data.SAMPLE_LICENCE_NOTE
+    assert "synthetic fixture" in sample_data.SAMPLE_NOTICE.lower()
 
 
-def test_every_need_is_labelled_sample():
-    assert len(sample_data.NEEDS) == 3
-    assert {n["id"] for n in sample_data.NEEDS} == {"chat", "documents", "fine_tune"}
-    for need in sample_data.NEEDS:
-        assert need["sample"] is True
+def test_product_needs_are_static_options_not_fixture():
+    ids = [n["id"] for n in product.NEEDS]
+    assert ids == ["chat", "documents", "fine_tune"]
+    for need in product.NEEDS:
         assert need["title"] and need["summary"]
         assert need["meta"]
-    fine = next(n for n in sample_data.NEEDS if n["id"] == "fine_tune")
+        assert "sample" not in need
+    fine = next(n for n in product.NEEDS if n["id"] == "fine_tune")
     assert fine["continue_enabled"] is False
+    assert "FineTuneKit Studio" in fine["summary"]
+    assert product.CONTEXT["min"] < product.CONTEXT["default"] < product.CONTEXT["max"]
 
 
 def test_every_model_is_labelled_sample_and_has_a_check_record():
@@ -33,6 +36,15 @@ def test_every_model_is_labelled_sample_and_has_a_check_record():
         record = sample_data.CHECK_RECORDS[model["id"]]
         assert record["sample"] is True
         assert record["id"] == model["check_record_id"]
+
+
+def test_model_names_are_synthetic_stand_ins():
+    names = " ".join(m["name"] for m in sample_data.MODELS)
+    assert len(sample_data.MODELS) == 6
+    assert "Kestrel" in names and "Lark" in names
+    assert "DeepCurrent" in names and "Fabrikam" in names
+    licences = " ".join(m["licence"] for m in sample_data.MODELS)
+    assert "Lark Terms" in licences
 
 
 def test_check_record_provenance_is_obviously_fake():
@@ -54,12 +66,6 @@ def test_plan_is_labelled_sample():
     assert plan["status"] == sample_data.SAMPLE_LICENCE_NOTE
     assert plan["tier"] == "PRO"
     assert plan["price_usd_month"] > 0 and plan["price_usd_year"] > 0
-
-
-def test_sample_context_and_headroom():
-    ctx = sample_data.CONTEXT
-    assert ctx["min"] < ctx["default"] < ctx["max"]
-    assert ctx["headroom_gb"] > 0
 
 
 def test_test_questions_are_sample_for_both_needs():

@@ -1,0 +1,1016 @@
+# Copyright 2026 Tico Internet LLC
+# SPDX-License-Identifier: Apache-2.0
+"""tico_console.localdata — real local data from the git-ignored data directory.
+
+The data directory (default ``console/data``, override with ``--data-dir`` or
+``$TICO_CONSOLE_DATA_DIR``) is never committed. Layout::
+
+    console/data/
+      catalogue.json     model catalogue: id, name, licence, file, fit specs
+      pins.json          expected-hash pins: {"pins": {"<model id>": {"sha256": "<hex>", "size_bytes": <int>}}}
+      feed.json          optional feed: {"items": [...], "next_check": "..."}
+      models/<file>      the model files the catalogue points at
+
+Everything here computes from the actual files on disk: size, streamed
+SHA-256, format sniffing from the file header, and real timestamps. A check
+record is ``verified`` only when the computed SHA-256 matches the pin in
+``pins.json``; otherwise it is refused plainly. When ``catalogue.json`` is
+absent the console uses the labelled synthetic fixture instead.
+"""
+
+from __future__ import annotations
+
+import copy
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+
+from . import catalog, product, sample_data
+from .assess import assess
+
+DATA_DIR_ENV = "TICO_CONSOLE_DATA_DIR"
+CATALOGUE_FILE = "catalogue.json"
+PINS_FILE = "pins.json"
+FEED_FILE = "feed.json"
+
+LOCAL_NOTICE = (
+    "LOCAL DATA — computed from the actual file on disk and the git-ignored "
+    "console/data directory on this machine."
+)
+
+LOCAL_PLAN = {
+    "tier": "LOCAL",
+    "label": "Local build — no plan configured",
+    "price_usd_month": None,
+    "price_usd_year": None,
+    "renews": None,
+    "seats": None,
+    "status": "No licence or subscription exists in local mode",
+    "sample": False,
+}
+
+_PE_MAGIC = b"MZ"
+_ELF_MAGIC = b"\x7fELF"
+_ZIP_MAGIC = b"PK\x03\x04"
+_GGUF_MAGIC = b"GGUF"
+
+
+# --------------------------------------------------------------------------- #
+# Data-directory resolution + loading
+# --------------------------------------------------------------------------- #
+
+def default_data_dir() -> str:
+    """``console/data`` next to the ``core`` package folder."""
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), "data")
+
+
+def resolve_data_dir(explicit: str | None = None) -> str:
+    if explicit:
+        return os.path.abspath(os.path.expanduser(str(explicit)))
+    env = (os.environ.get(DATA_DIR_ENV) or "").strip()
+    if env:
+        return os.path.abspath(os.path.expanduser(env))
+    return default_data_dir()
+
+
+def is_local_mode(data_dir: str | None) -> bool:
+    if not data_dir:
+        return False
+    return os.path.isfile(os.path.join(data_dir, CATALOGUE_FILE))
+
+
+def _load_json(path: str, name: str) -> tuple[object | None, str | None]:
+    if not os.path.isfile(path):
+        return None, None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle), None
+    except OSError as error:
+        return None, f"could not read {name}: {error}"
+    except (ValueError, UnicodeDecodeError) as error:
+        return None, f"invalid JSON in {name}: {error}"
+
+
+def _num(value, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def load_catalogue(data_dir: str) -> tuple[list[dict] | None, str | None]:
+    """Return ``(models, error)``. ``models`` is ``None`` when no catalogue exists."""
+    path = os.path.join(data_dir, CATALOGUE_FILE)
+    if not os.path.isfile(path):
+        return None, None
+    obj, error = _load_json(path, CATALOGUE_FILE)
+    if error:
+        return [], error
+    if not isinstance(obj, dict) or not isinstance(obj.get("models"), list):
+        return [], "catalogue.json must contain an object with a 'models' list"
+    models: list[dict] = []
+    seen: set[str] = set()
+    for raw in obj["models"]:
+        if not isinstance(raw, dict):
+            continue
+        model_id = str(raw.get("id") or "").strip()
+        name = str(raw.get("name") or model_id).strip()
+        if not model_id or not name or model_id in seen:
+            continue
+        seen.add(model_id)
+        params = _num(raw.get("params_b"), 0.0)
+        needs = raw.get("needs")
+        if not isinstance(needs, list) or not needs:
+            needs = ["chat", "documents"]
+        models.append({
+            "id": model_id,
+            "name": name,
+            "quant": str(raw.get("quant") or "—"),
+            "size_gb": _num(raw.get("size_gb"), 0.0),
+            "params_b": params,
+            "active_b": _num(raw.get("active_b"), params),
+            "architecture": str(raw.get("architecture") or "dense"),
+            "fit_mode": str(raw.get("fit_mode") or "gpu_only"),
+            "kv_gb_per_1k": _num(raw.get("kv_gb_per_1k"), 0.05),
+            "licence": str(raw.get("licence") or "Not stated"),
+            "licence_note": str(raw.get("licence_note") or ""),
+            "file": str(raw.get("file") or f"models/{model_id}.gguf"),
+            "verified": str(raw.get("verified") or ""),
+            "format": str(raw.get("format") or "GGUF"),
+            "needs": [str(item) for item in needs],
+            "ref_decode_tps": _num(raw.get("ref_decode_tps"), 10.0),
+            "ref_vram_gb": _num(raw.get("ref_vram_gb"), 12.0),
+            "check_record_id": str(raw.get("check_record_id") or f"CR-LOCAL-{model_id}"),
+            "sample": False,
+        })
+    if not models:
+        return [], "catalogue.json contains no usable models (each needs an id and a name)"
+    return models, None
+
+
+def load_pins(data_dir: str) -> tuple[dict | None, str | None]:
+    """Return ``(pins, error)``: model id -> {"sha256", "size_bytes"}."""
+    path = os.path.join(data_dir, PINS_FILE)
+    if not os.path.isfile(path):
+        return None, None
+    obj, error = _load_json(path, PINS_FILE)
+    if error:
+        return None, error
+    if not isinstance(obj, dict) or not isinstance(obj.get("pins"), dict):
+        return None, "pins.json must contain an object with a 'pins' mapping"
+    pins: dict[str, dict] = {}
+    for model_id, raw in obj["pins"].items():
+        if isinstance(raw, str) and raw.strip():
+            pins[str(model_id)] = {"sha256": raw.strip().lower(), "size_bytes": None}
+        elif isinstance(raw, dict) and raw.get("sha256"):
+            size = raw.get("size_bytes")
+            pins[str(model_id)] = {
+                "sha256": str(raw["sha256"]).strip().lower(),
+                "size_bytes": size if isinstance(size, int) and size >= 0 else None,
+            }
+    return pins, None
+
+
+def load_feed(data_dir: str) -> tuple[dict | None, str | None]:
+    path = os.path.join(data_dir, FEED_FILE)
+    if not os.path.isfile(path):
+        return None, None
+    obj, error = _load_json(path, FEED_FILE)
+    if error:
+        return None, error
+    if not isinstance(obj, dict) or not isinstance(obj.get("items"), list):
+        return None, "feed.json must contain an object with an 'items' list"
+    return obj, None
+
+
+def _model_by_id(models: list[dict] | None, model_id: str | None) -> dict | None:
+    for model in models or []:
+        if model["id"] == model_id:
+            return model
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# File inspection (real: size, streamed SHA-256, header sniff)
+# --------------------------------------------------------------------------- #
+
+def format_size(size_bytes: int | None) -> str:
+    """Human-readable byte size for the check-record tags and install log."""
+    if size_bytes is None:
+        return "size unknown"
+    if size_bytes < 1024 ** 2:
+        return f"{size_bytes:,} bytes"
+    if size_bytes < 1024 ** 3:
+        return f"{size_bytes / (1024 ** 2):.1f} MB"
+    return f"{size_bytes / (1024 ** 3):.2f} GB"
+
+
+def hash_and_size(path: str, chunk_size: int = 1024 * 1024) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    total = 0
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(chunk_size)
+            if not chunk:
+                break
+            digest.update(chunk)
+            total += len(chunk)
+    return digest.hexdigest(), total
+
+
+def detect_format(path: str) -> dict:
+    """Sniff the file header. Only GGUF weight files are accepted."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(16)
+    except OSError:
+        return {
+            "format": "Unknown",
+            "format_detail": "could not read the file header",
+            "weights_only": False,
+        }
+    suffix = os.path.splitext(path)[1].lower()
+    if head.startswith(_GGUF_MAGIC):
+        return {
+            "format": "GGUF",
+            "format_detail": "GGUF — weights only, no executable code",
+            "weights_only": True,
+        }
+    if head.startswith(_ZIP_MAGIC):
+        return {"format": "ZIP archive", "format_detail": "ZIP archive — archives are not accepted", "weights_only": False}
+    if head.startswith(_PE_MAGIC):
+        return {"format": "PE executable", "format_detail": "executable file — not model weights", "weights_only": False}
+    if head.startswith(_ELF_MAGIC):
+        return {"format": "ELF executable", "format_detail": "executable file — not model weights", "weights_only": False}
+    if suffix in (".bin", ".pkl", ".pickle") or head[:1] == b"\x80":
+        return {"format": "Pickle", "format_detail": "pickle serialisation — cannot be installed from the console", "weights_only": False}
+    preview = head[:4].hex() or "empty"
+    return {
+        "format": "Unknown",
+        "format_detail": f"unrecognised format (first bytes {preview}) — only GGUF weights are accepted",
+        "weights_only": False,
+    }
+
+
+def resolve_model_file(data_dir: str, model: dict, file_arg: str | None = None) -> str:
+    if file_arg is not None and str(file_arg).strip():
+        raw = str(file_arg).strip().strip('"')
+        candidate = Path(os.path.expanduser(raw))
+        if not candidate.is_absolute():
+            candidate = Path(data_dir) / candidate
+        return os.path.realpath(str(candidate))
+    relative = model.get("file") or f"models/{model['id']}.gguf"
+    return os.path.realpath(os.path.join(data_dir, relative))
+
+
+def display_path(data_dir: str, path: str) -> str:
+    """Show paths inside the data dir relative to it; outside, absolute."""
+    try:
+        base = os.path.realpath(data_dir)
+        rel = os.path.relpath(path, base)
+        if rel and rel != ".." and not rel.startswith(".." + os.sep) and not os.path.isabs(rel):
+            return rel.replace(os.sep, "/")
+    except ValueError:
+        pass
+    return path
+
+
+def _stamp() -> tuple[datetime.datetime, str, str]:
+    now = datetime.datetime.now().astimezone()
+    return now, now.isoformat(timespec="seconds"), now.strftime("%d %b %Y, %H:%M:%S (local)")
+
+
+def verify_model(data_dir: str, model: dict, pins: dict | None,
+                 file_arg: str | None = None) -> dict:
+    """Inspect the model file on disk and compare it with its pin."""
+    _now, checked_at, checked_label = _stamp()
+    path = resolve_model_file(data_dir, model, file_arg)
+    shown = display_path(data_dir, path)
+
+    pin = None
+    if isinstance(pins, dict):
+        raw_pin = pins.get(model["id"])
+        if isinstance(raw_pin, dict) and raw_pin.get("sha256"):
+            pin = {
+                "sha256": str(raw_pin["sha256"]).strip().lower(),
+                "size_bytes": raw_pin.get("size_bytes"),
+            }
+    expected = pin["sha256"] if pin else None
+    pin_size = pin.get("size_bytes") if pin else None
+
+    exists = os.path.isfile(path)
+    error = None
+    sha = None
+    size_bytes = None
+    fmt = {"format": "—", "format_detail": "no readable file", "weights_only": False}
+
+    if exists:
+        try:
+            sha, size_bytes = hash_and_size(path)
+            fmt = detect_format(path)
+        except OSError as exc:
+            exists = False
+            error = f"could not read {shown}: {exc}"
+            sha = None
+            size_bytes = None
+            fmt = {"format": "—", "format_detail": "no readable file", "weights_only": False}
+
+    readable = exists and error is None
+    pin_present = bool(expected)
+    format_ok = bool(readable and fmt["weights_only"])
+    size_ok = bool(size_bytes is not None and (pin_size is None or size_bytes == pin_size))
+    hash_ok = bool(sha is not None and expected is not None and sha == expected)
+    verified = bool(readable and format_ok and pin_present and size_ok and hash_ok)
+
+    if error:
+        reason = error
+    elif not readable:
+        reason = (
+            f"File not found: {shown}. Point at an existing model file or place it "
+            "in the data directory."
+        )
+    elif not pin_present:
+        reason = f"Refused: no expected-hash pin for '{model['id']}' in pins.json."
+    elif not format_ok:
+        reason = f"Refused: detected format is {fmt['format']} — only GGUF weights files are accepted."
+    elif not size_ok:
+        reason = f"Refused: file size is {size_bytes:,} bytes but the pin records {pin_size:,} bytes."
+    elif not hash_ok:
+        reason = f"Refused: SHA-256 {sha} does not match the pinned SHA-256 {expected}."
+    else:
+        reason = None
+
+    if verified:
+        status, status_label = "verified", "✓ VERIFIED — SHA-256 MATCHES THE PIN"
+    elif not readable:
+        status = "missing"
+        status_label = "✕ NOT VERIFIED — FILE UNREADABLE" if error else "✕ NOT VERIFIED — FILE NOT FOUND"
+    else:
+        status = "refused"
+        if not pin_present:
+            status_label = "✕ REFUSED — NO PIN RECORDED"
+        elif not format_ok:
+            status_label = "✕ REFUSED — FORMAT NOT ACCEPTED"
+        elif not size_ok:
+            status_label = "✕ REFUSED — SIZE DOES NOT MATCH PIN"
+        else:
+            status_label = "✕ REFUSED — SHA-256 DOES NOT MATCH PIN"
+
+    checks = [
+        {
+            "label": "File on disk",
+            "detail": (
+                f"{shown} · {size_bytes:,} bytes" if readable
+                else (error or f"{shown} — file not found")
+            ),
+            "passed": bool(readable),
+        },
+        {
+            "label": "Format",
+            "detail": fmt["format_detail"],
+            "passed": format_ok,
+        },
+        {
+            "label": "Expected-hash pin",
+            "detail": (
+                f"pins.json · SHA-256 {expected}" if pin_present
+                else "no pin recorded for this model in pins.json"
+            ),
+            "passed": pin_present,
+        },
+        {
+            "label": "SHA-256",
+            "detail": (
+                f"computed {sha} · pinned {expected}" if (sha and expected)
+                else (f"computed {sha} · no pin to compare" if sha else "not computed")
+            ),
+            "passed": hash_ok,
+        },
+        {
+            "label": "Size",
+            "detail": (
+                f"computed {size_bytes:,} bytes · pinned {pin_size:,} bytes"
+                if (size_bytes is not None and pin_size is not None)
+                else (f"computed {size_bytes:,} bytes · no size pinned"
+                      if size_bytes is not None else "not computed")
+            ),
+            "passed": size_ok,
+        },
+        {
+            "label": "Licence",
+            "detail": (
+                f"{model['licence']} — {model['licence_note']}" if model.get("licence_note")
+                else model["licence"]
+            ),
+            "passed": bool(model.get("licence")),
+        },
+    ]
+
+    return {
+        "model_id": model["id"],
+        "file_name": os.path.basename(path),
+        "path": path,
+        "display_path": shown,
+        "exists": bool(readable),
+        "size_bytes": size_bytes,
+        "size_gb": round(size_bytes / (1024 ** 3), 2) if size_bytes is not None else None,
+        "sha256": sha,
+        "expected_sha256": expected,
+        "pin_size_bytes": pin_size,
+        "format": fmt["format"],
+        "format_detail": fmt["format_detail"],
+        "format_ok": format_ok,
+        "licence": model["licence"],
+        "licence_name": model["licence"],
+        "checked_at": checked_at,
+        "checked_at_label": checked_label,
+        "checks": checks,
+        "checks_passed": sum(1 for check in checks if check["passed"]),
+        "checks_total": len(checks),
+        "verified": verified,
+        "pin_present": pin_present,
+        "size_ok": size_ok,
+        "hash_ok": hash_ok,
+        "refused": not verified,
+        "status": status,
+        "status_label": status_label,
+        "reason": reason,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Screen payloads (local mode)
+# --------------------------------------------------------------------------- #
+
+def _local_fields(extra_label: str | None = None) -> dict:
+    label = product.SOURCE_LABELS["local"]
+    if extra_label:
+        label = f"{label} · {extra_label}"
+    return {
+        "sample": False,
+        "notice": LOCAL_NOTICE,
+        "data_source": "local",
+        "data_source_label": label,
+        "mode": "local",
+    }
+
+
+def needs_payload(data_dir: str) -> dict:
+    plan = copy.deepcopy(LOCAL_PLAN)
+    return {
+        **_local_fields("options are static product copy"),
+        "needs": catalog.needs(),
+        "context": catalog.context_spec(),
+        "plan": plan,
+        "client": {"name": "This machine", "machine_id": "", "sample": False},
+    }
+
+
+def catalogue_payload(data_dir: str, need: str | None, machine: dict | None,
+                      context_tokens=None) -> dict:
+    models, error = load_catalogue(data_dir)
+    pins, pin_error = load_pins(data_dir)
+    need_id = catalog.normalise_need(need)
+    context = catalog.clamp_context(context_tokens)
+    headroom = float(product.CONTEXT["headroom_gb"])
+
+    rows = []
+    fits = partial = won = 0
+    for model in models or []:
+        if need_id == "fine_tune" or need_id not in model["needs"]:
+            continue
+        fit = catalog.fit_model(model, machine, context, sample=False)
+        if fit["verdict"] == "fits":
+            fits += 1
+        elif fit["verdict"] in ("partial", "streams"):
+            partial += 1
+        else:
+            won += 1
+        row = catalog._public_model(model)
+        row["verified"] = "pin recorded" if (pins and model["id"] in pins) else "no pin"
+        row["fit"] = fit
+        rows.append(row)
+
+    return {
+        **_local_fields(),
+        "need": need_id,
+        "context_tokens": context,
+        "headroom_gb": headroom,
+        "fit_basis": catalog.FIT_BASIS,
+        "models": rows,
+        "counts": {
+            "total": len(rows),
+            "fits": fits,
+            "partial": partial,
+            "wont_fit": won,
+            "runnable": fits + partial,
+        },
+        "machine": catalog.machine_summary(machine),
+        "config_error": error or pin_error,
+    }
+
+
+def check_record_payload(data_dir: str, model_id: str | None,
+                         machine: dict | None = None, context_tokens=None,
+                         file_arg: str | None = None) -> dict | None:
+    if model_id is None:
+        return None
+    models, _error = load_catalogue(data_dir)
+    model = _model_by_id(models, model_id)
+    if model is None:
+        return None
+    pins, _pin_error = load_pins(data_dir)
+    ver = verify_model(data_dir, model, pins, file_arg)
+    fit = catalog.fit_model(model, machine, context_tokens, sample=False)
+    vram = catalog._vram_gb(machine)
+    fit_ok = fit["verdict"] != "wont_fit"
+    install_allowed = bool(ver["verified"] and fit_ok)
+
+    if not ver["verified"]:
+        refusal_reason = ver["reason"]
+    elif not fit_ok:
+        refusal_reason = f"Refused: {fit['detail']} on this machine."
+    else:
+        refusal_reason = None
+
+    tags = [
+        ver["format"] if ver["exists"] else "—",
+        format_size(ver["size_bytes"]),
+        f"{model['params_b']:g} B params",
+        f"{model['active_b']:g} B active",
+    ]
+    licence_line = model["licence"] + (
+        f" — {model['licence_note']}" if model["licence_note"] else ""
+    )
+
+    return {
+        **_local_fields("check record computed from the file on disk"),
+        "id": model["check_record_id"],
+        "model_id": model["id"],
+        "model_name": model["name"],
+        "quant": model["quant"],
+        "title": f"{model['name']} · {model['quant']}",
+        "file_name": ver["file_name"],
+        "status": ver["status"],
+        "status_label": ver["status_label"],
+        "tags": tags,
+        "source": f"Local data — {ver['display_path']}",
+        "commit": None,
+        "sha256": ver["sha256"],
+        "expected_sha256": ver["expected_sha256"],
+        "pin_ok": ver["verified"],
+        "format": ver["format_detail"],
+        "licence": licence_line,
+        "licence_name": model["licence"],
+        "checked_at": ver["checked_at"],
+        "checked_at_label": ver["checked_at_label"],
+        "recheck": "on demand — run the check again at any time",
+        "attached_to": (
+            "deployment record once the file is verified" if ver["verified"] else "—"
+        ),
+        "note": (
+            "A check record is evidence, not a guarantee. It records what was "
+            "inspected on this machine, when, and exactly which bytes on disk were "
+            "hashed against the pin in console/data/pins.json."
+        ),
+        "checks": ver["checks"],
+        "refused": (
+            [] if ver["verified"]
+            else [{"title": ver["status_label"], "detail": ver["reason"] or "Not verified."}]
+        ),
+        "run_mode": (
+            catalog.run_mode_text(fit, vram) if machine is not None
+            else "Set at fit time for this machine"
+        ),
+        "fit": fit,
+        "verified": ver["verified"],
+        "install_allowed": install_allowed,
+        "refusal_reason": refusal_reason,
+    }
+
+
+def _verification_summary(ver: dict) -> dict:
+    keys = (
+        "model_id", "file_name", "display_path", "exists", "size_bytes", "size_gb",
+        "sha256", "expected_sha256", "pin_size_bytes", "format", "format_detail",
+        "format_ok", "checked_at", "checked_at_label", "verified", "status",
+        "status_label", "reason", "checks_passed", "checks_total",
+    )
+    return {key: ver[key] for key in keys}
+
+
+def install_payload(data_dir: str, model_id: str | None, need: str | None,
+                    machine: dict | None = None, context_tokens=None,
+                    file_arg: str | None = None) -> dict | None:
+    if model_id is None:
+        return None
+    models, _error = load_catalogue(data_dir)
+    model = _model_by_id(models, model_id)
+    if model is None:
+        return None
+    pins, _pin_error = load_pins(data_dir)
+    need_id = catalog.normalise_need(need)
+    context = catalog.clamp_context(context_tokens)
+    fit = catalog.fit_model(model, machine, context, sample=False)
+    fit_ok = fit["verdict"] != "wont_fit"
+    ver = verify_model(data_dir, model, pins, file_arg) if file_arg else None
+
+    if ver is None:
+        steps = [{
+            "key": "locate",
+            "label": f"No file selected — point at the model file for {model['name']}",
+            "meta": f"expected {model['file']}",
+            "passed": None,
+            "sample": False,
+        }]
+        install_allowed = False
+        refusal_reason = "No file selected."
+    else:
+        install_allowed = bool(ver["verified"] and fit_ok)
+        if not ver["verified"]:
+            refusal_reason = ver["reason"]
+        elif not fit_ok:
+            refusal_reason = f"Refused: {fit['detail']} on this machine."
+        else:
+            refusal_reason = None
+
+        size_label = format_size(ver["size_bytes"])
+        pin_label = (
+            f"pinned {ver['expected_sha256']}" if ver["expected_sha256"]
+            else "no expected-hash pin in pins.json"
+        )
+        steps = [
+            {
+                "key": "file",
+                "label": (
+                    f"File found — {ver['display_path']}" if ver["exists"]
+                    else f"File not found — {ver['display_path']}"
+                ),
+                "meta": size_label if ver["exists"] else "missing",
+                "passed": bool(ver["exists"]),
+                "sample": False,
+            },
+            {
+                "key": "format",
+                "label": f"Format detected — {ver['format']}",
+                "meta": ver["format_detail"],
+                "passed": bool(ver["format_ok"]),
+                "sample": False,
+            },
+            {
+                "key": "pin",
+                "label": "Expected-hash pin" if ver["pin_present"] else "No expected-hash pin",
+                "meta": pin_label,
+                "passed": bool(ver["pin_present"]),
+                "sample": False,
+            },
+            {
+                "key": "hash",
+                "label": (
+                    "SHA-256 matches the pin" if ver["hash_ok"]
+                    else "SHA-256 does not match the pin"
+                ),
+                "meta": ver["sha256"] or "not computed",
+                "passed": bool(ver["hash_ok"]),
+                "sample": False,
+            },
+            {
+                "key": "size",
+                "label": (
+                    "Size matches the pin" if ver["size_ok"]
+                    else "Size does not match the pin"
+                ),
+                "meta": size_label,
+                "passed": bool(ver["size_ok"]),
+                "sample": False,
+            },
+            {
+                "key": "result",
+                "label": (
+                    "Verified — install allowed" if install_allowed
+                    else "REFUSED — file not installed"
+                ),
+                "meta": ver["checked_at_label"],
+                "passed": install_allowed,
+                "sample": False,
+            },
+        ]
+
+    return {
+        **_local_fields("verifies a file on disk; downloads nothing"),
+        "model_id": model["id"],
+        "model_name": model["name"],
+        "quant": model["quant"],
+        "need": need_id,
+        "context_tokens": context,
+        "fit": fit,
+        "awaiting_file": ver is None,
+        "expected_file": model["file"],
+        "file_arg": file_arg,
+        "verification": _verification_summary(ver) if ver else None,
+        "install_allowed": install_allowed,
+        "refusal_reason": refusal_reason,
+        "install_note": (
+            "Nothing is downloaded. The console verifies the file you point at "
+            "against the expected-hash pin in console/data/pins.json and refuses it "
+            "on any mismatch."
+        ),
+        "steps": steps,
+        "test_questions": [],
+        "acceptance_note": (
+            "No acceptance test is run: v0.3 verifies the model file on disk. "
+            "Chat, folder indexing and speed measurement are not wired."
+        ),
+    }
+
+
+def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
+                       machine: dict | None, context_tokens=None,
+                       file_arg: str | None = None) -> dict | None:
+    if model_id is None:
+        return None
+    models, _error = load_catalogue(data_dir)
+    model = _model_by_id(models, model_id)
+    if model is None:
+        return None
+    pins, _pin_error = load_pins(data_dir)
+    need_id = catalog.normalise_need(need)
+    context = catalog.clamp_context(context_tokens)
+    fit = catalog.fit_model(model, machine, context, sample=False)
+    summary = catalog.machine_summary(machine)
+    ver = verify_model(data_dir, model, pins, file_arg)
+
+    if not ver["verified"]:
+        return {
+            **_local_fields(),
+            "blocked": True,
+            "verified": False,
+            "blocked_reason": ver["reason"] or "The model file is not verified.",
+            "record_id": None,
+            "model": {
+                "id": model["id"],
+                "name": model["name"],
+                "quant": model["quant"],
+                "licence": model["licence"],
+                "licence_note": model["licence_note"],
+            },
+            "file": _verification_summary(ver),
+            "fit": fit,
+            "need": need_id,
+            "context_tokens": context,
+            "machine": summary,
+        }
+
+    feed, _feed_error = load_feed(data_dir)
+    next_check = feed.get("next_check") if isinstance(feed, dict) else None
+    now, _iso, label = _stamp()
+    record_id = f"DR-LOCAL-{now:%Y%m%d}-{ver['sha256'][:8]}"
+    assessment = assess(machine or {})
+    vram_total = summary["vram_gb"]
+    size_gb = ver["size_gb"] if ver["size_gb"] is not None else model["size_gb"]
+
+    return {
+        **_local_fields("deployment record built from verified state"),
+        "blocked": False,
+        "verified": True,
+        "unsigned": True,
+        "signature": {
+            "signed": False,
+            "note": (
+                "This record is unsigned. No signing key or certificate exists in "
+                "v0.3: it is a local report built from the verified file hash, the "
+                "verification time and this machine's probe."
+            ),
+        },
+        "record_id": record_id,
+        "date": label,
+        "client": {
+            "name": "This machine",
+            "machine_id": summary["hostname"] or "unknown",
+            "sample": False,
+        },
+        "machine": summary,
+        "assessment": {
+            "label": assessment["label"],
+            "tier": assessment["tier"],
+            "headline": assessment["headline"],
+        },
+        "model": {
+            "id": model["id"],
+            "name": model["name"],
+            "quant": model["quant"],
+            "file_name": ver["file_name"],
+            "sha256": ver["sha256"],
+            "expected_sha256": ver["expected_sha256"],
+            "licence": model["licence"],
+            "licence_note": model["licence_note"],
+            "size_gb": size_gb,
+            "size_bytes": ver["size_bytes"],
+        },
+        "need": need_id,
+        "context_tokens": context,
+        "fit": fit,
+        "runtime": "Not wired — the console verified the file; no runtime was started or configured.",
+        "measured": {
+            "prompt_tps": None,
+            "decode_tps": None,
+            "vram_used_gb": None,
+            "vram_total_gb": vram_total,
+            "warm_start_s": None,
+            "cold_start_s": None,
+            "label": "Not measured — no runtime measurement is wired in v0.3",
+            "measured": False,
+            "sample": False,
+        },
+        "startup": "Not measured",
+        "data": {
+            "label": "Not read — this build does not index folders",
+            "sample": False,
+        },
+        "checks_label": (
+            f"{ver['checks_passed']} of {ver['checks_total']} checks passed · "
+            f"verified {ver['checked_at_label']}"
+        ),
+        "rollback": "Not created — nothing on this machine was changed",
+        "acceptance": {
+            "status": "not_run",
+            "label": "NOT RUN",
+            "questions": [],
+            "note": (
+                "No acceptance test was run: v0.3 verifies the model file and records "
+                "the result; it has no runtime to answer questions."
+            ),
+            "sample": False,
+        },
+        "plan": copy.deepcopy(LOCAL_PLAN),
+        "renewal_items": [],
+        "stop_note": (
+            "Nothing to stop — the verified model file stays on this machine. "
+            "No subscription exists in local mode."
+        ),
+        "installed_by": (
+            f"Local console on {summary['hostname'] or 'this machine'} — {label}"
+        ),
+        "accepted_by": "Unsigned — no acceptance signature exists",
+        "support_days": None,
+        "next_check": next_check,
+    }
+
+
+def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
+                 context_tokens=None, need: str | None = None) -> dict | None:
+    models, cat_error = load_catalogue(data_dir)
+    pins, pin_error = load_pins(data_dir)
+    feed, feed_error = load_feed(data_dir)
+    need_id = catalog.normalise_need(need)
+    context = catalog.clamp_context(context_tokens)
+    summary = catalog.machine_summary(machine)
+
+    model = None
+    if model_id is not None:
+        model = _model_by_id(models, model_id)
+        if model is None:
+            return None
+    elif models:
+        model = models[0]
+
+    ver = verify_model(data_dir, model, pins) if model else None
+    if model is not None:
+        title = f"{model['name']} · {model['quant']}"
+        state_sub = (
+            "● verified on disk" if (ver and ver["verified"])
+            else (ver["status_label"] if ver else "not checked")
+        )
+        installed = {
+            "model_id": model["id"],
+            "model_name": model["name"],
+            "quant": model["quant"],
+            "sha256": (ver["sha256"] if ver and ver["sha256"] else (ver["expected_sha256"] if ver else None)),
+            "state": (
+                "verified on disk — SHA-256 matches the pin" if (ver and ver["verified"])
+                else (ver["status_label"] if ver else "no local model")
+            ),
+            "loaded": "not tracked — no runtime is wired",
+            "sample": False,
+        }
+        licence_value = model["licence"]
+        licence_sub = model.get("licence_note") or "from console/data/catalogue.json"
+    else:
+        title = "No local model in catalogue"
+        state_sub = "catalogue empty"
+        installed = {
+            "model_id": None,
+            "model_name": None,
+            "quant": None,
+            "sha256": None,
+            "state": "no local model",
+            "loaded": "not tracked — no runtime is wired",
+            "sample": False,
+        }
+        licence_value = "—"
+        licence_sub = "catalogue empty"
+
+    vram = summary["vram_gb"]
+    stats = [
+        {
+            "label": "Model on this machine",
+            "value": title,
+            "sub": state_sub,
+        },
+        {
+            "label": "GPU memory",
+            "value": f"{vram:g} GB total (this machine)" if vram else "No GPU detected",
+            "sub": "live usage not measured — no runtime is wired",
+        },
+        {
+            "label": "Requests that left this machine",
+            "value": "0",
+            "sub": "the console makes no outbound network calls",
+        },
+        {
+            "label": "Licence",
+            "value": licence_value,
+            "sub": licence_sub,
+        },
+    ]
+
+    feed_configured = feed is not None
+    items: list[dict] = []
+    if feed_configured:
+        for index, raw in enumerate(feed.get("items") or [], start=1):
+            if not isinstance(raw, dict):
+                continue
+            items.append({
+                "id": str(raw.get("id") or f"item-{index}"),
+                "kind": str(raw.get("kind") or "feed"),
+                "pill": str(raw.get("pill") or "acc"),
+                "label": str(raw.get("label") or "FEED"),
+                "title": str(raw.get("title") or ""),
+                "body": str(raw.get("body") or ""),
+                "action": raw.get("action"),
+                "action_route": raw.get("action_route"),
+                "sample": False,
+            })
+
+    if feed_error:
+        empty_state = {"title": "Feed file could not be read", "body": feed_error}
+    elif not feed_configured:
+        empty_state = {
+            "title": "No feed configured",
+            "body": (
+                "Create console/data/feed.json with an items list to show local feed "
+                "items here. Nothing is invented when the file is missing."
+            ),
+        }
+    else:
+        empty_state = None
+
+    next_feed = feed.get("next_check") if isinstance(feed, dict) else None
+    disk_label = (
+        f"{summary['free_disk_gb']:,.0f} GB (this machine)"
+        if summary["free_disk_gb"] else "not reported"
+    )
+    last_check = (
+        f"verified {ver['checked_at_label']}" if (ver and ver["verified"])
+        else (ver["status_label"] if ver else "no model to check")
+    )
+    return {
+        **_local_fields(),
+        "feed_configured": feed_configured,
+        "empty_state": empty_state,
+        "installed": installed,
+        "stats": stats,
+        "items": items,
+        "machine": {
+            **summary,
+            "disk_label": disk_label,
+            "gpu_memory_label": (
+                f"{vram:g} GB total (this machine)" if vram else "No GPU detected"
+            ),
+            "last_check": last_check,
+            "rollback": "not created (nothing on this machine was changed)",
+            "model_loaded": "not tracked — no runtime is wired",
+            "installed_label": (
+                f"verified {ver['checked_at_label']}" if (ver and ver["verified"])
+                else "not verified"
+            ),
+        },
+        "sparkline_points": None,
+        "sparkline_caption": "No speed history — no runtime measurement is wired in v0.3",
+        "sparkline_today": None,
+        "next_feed": next_feed,
+        "blocked_installed": 0,
+        "verified_models": len(models or []),
+        "catalogue_models": len(models or []),
+        "footer": (
+            f"Next check: {next_feed or 'not scheduled'} · "
+            f"{len(models or [])} local models · feed "
+            f"{'configured' if feed_configured else 'not configured'}"
+        ),
+        "need": need_id,
+        "context_tokens": context,
+        "config_error": cat_error or pin_error or feed_error,
+    }

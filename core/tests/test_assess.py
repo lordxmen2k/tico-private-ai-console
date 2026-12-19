@@ -7,11 +7,10 @@ from tico_console.assess import assess
 
 def gpu(vram_mb):
     return {
-        "name": "NVIDIA GeForce RTX 4070 SUPER",
+        "name": "RenderGPU RX 4070 SUPER",
         "vram_mb": vram_mb,
         "vram_gb": round(vram_mb / 1024, 1),
-        "driver": "610.60",
-        "vendor": "nvidia",
+        "driver": "32.0.16.1060",
     }
 
 
@@ -76,7 +75,7 @@ def test_cpu_only_needs_16gb_of_ram():
     result = assess(make_machine([], ram_gb=32.0))
     assert result["verdict"] == "partial"
     assert result["tier"] == "cpu"
-    assert "No usable NVIDIA GPU" in result["headline"]
+    assert "No usable GPU" in result["headline"]
     assert result["tiles"][0] == {"value": "none", "label": "GPU memory"}
 
 
@@ -93,7 +92,7 @@ def test_not_ready_when_no_gpu_and_little_ram():
     assert result["tier"] == "not_ready"
     assert result["badge_class"] == "bad"
     assert result["lines"] == [
-        {"key": "Minimum", "value": "NVIDIA GPU with 6 GB+ VRAM, or 16 GB+ of system memory"}
+        {"key": "Minimum", "value": "GPU with 6 GB+ VRAM, or 16 GB+ of system memory"}
     ]
 
 
@@ -108,6 +107,22 @@ def test_unsupported_os():
     assert result["label"] == "UNSUPPORTED"
     assert result["badge_class"] == "muted"
     assert result["lines"] == []
+
+
+def test_copy_names_are_synthetic():
+    everything = []
+    for machine in (
+        make_machine([gpu(24576)]), make_machine([gpu(12282)]), make_machine([gpu(4096)]),
+        make_machine([], ram_gb=32.0), make_machine([], ram_gb=8.0),
+        make_machine([gpu(24576)], supported=False),
+    ):
+        result = assess(machine)
+        everything.append(result["headline"])
+        everything.extend(line["value"] for line in result["lines"])
+    joined = " ".join(everything)
+    assert "FineTuneKit Studio" in joined
+    assert "Contoso OS" in joined and "OpenOS" in joined
+    assert "GPU" in joined
 
 
 # --------------------------------------------------------------------------- #

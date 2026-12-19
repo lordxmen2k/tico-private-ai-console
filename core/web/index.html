@@ -23,7 +23,7 @@
       <a class="step" data-route="home" href="#/home"><span class="n">⌂</span>Home &amp; feed</a>
     </nav>
     <div class="sidefoot">
-      <div class="mock" id="sideMode">v0.2 · live probe on this machine</div>
+      <div class="mock" id="sideMode">v0.3 · reading data source…</div>
       <div class="plan">
         <div class="ptop"><span class="pname" id="planName">TICO INTERNET</span><span class="renew" id="planRenew" hidden></span></div>
         <div class="tiny" id="planTiny">ticointernet.com</div>
@@ -34,7 +34,7 @@
   <header class="topbar">
     <div class="t" id="topTitle">Step 1 of 6 — Machine check</div>
     <div class="topright">
-      <span class="chip sample-chip" id="sampleChip" hidden><span class="dot"></span>SAMPLE DATA</span>
+      <span class="chip" id="sourceChip"><span class="dot"></span><span id="sourceChipText">reading data source…</span></span>
       <span class="chip" id="gpuChip"><span class="dot"></span><span id="gpuChipText">reading this machine…</span></span>
       <span class="chip" id="hostChip">—</span>
     </div>
@@ -48,6 +48,7 @@
         <h2>Machine check</h2>
         <p class="lead">We read this machine before recommending anything. This step is read-only — nothing is installed or changed.</p>
       </div>
+      <div class="source-banner probe" id="bannerCheck"></div>
 
       <div class="cols a grow">
         <section class="card">
@@ -81,13 +82,13 @@
       </div>
     </section>
 
-    <!-- ================= 02 What you need (sample) ================= -->
+    <!-- ================= 02 What you need ================= -->
     <section class="screen" data-screen="need" hidden>
       <div class="head">
         <h2>What do you want it for?</h2>
         <p class="lead">Pick the job first — the model, the data settings and the checks follow from it. You can add the others later.</p>
       </div>
-      <div class="sample-banner"><b>SAMPLE DATA</b> — these options are placeholder content for v0.2.</div>
+      <div class="source-banner" id="bannerNeed"></div>
 
       <div class="grid3 grow" id="needCards"></div>
 
@@ -100,13 +101,13 @@
       </div>
     </section>
 
-    <!-- ================= 03 Choose a model (sample) ================= -->
+    <!-- ================= 03 Choose a model ================= -->
     <section class="screen" data-screen="models" hidden>
       <div class="head">
         <h2>Choose a model</h2>
-        <p class="lead">Only models from the verified feed — each one already screened for malware, unsafe formats and licence. Fit is calculated for this machine, not guessed.</p>
+        <p class="lead">Only models from the catalogue — each one screened for unsafe formats and licence. Fit is calculated for this machine, not guessed.</p>
       </div>
-      <div class="sample-banner"><b>SAMPLE DATA</b> — the catalogue, check records and verification dates are placeholders; fit and speed are planning estimates for this machine, not measurements.</div>
+      <div class="source-banner" id="bannerModels"></div>
 
       <section class="card ctx">
         <div class="ctx-l">
@@ -135,7 +136,7 @@
       </section>
 
       <div class="foot">
-        <span class="muted small" id="modelFoot">Loading sample catalogue…</span>
+        <span class="muted small" id="modelFoot">Loading catalogue…</span>
         <div class="btns">
           <button class="btn ghost" id="modelsBack" type="button">Back</button>
           <button class="btn" id="modelsContinue" type="button" disabled>See the check record →</button>
@@ -143,13 +144,13 @@
       </div>
     </section>
 
-    <!-- ================= 04 Check record (sample) ================= -->
+    <!-- ================= 04 Check record ================= -->
     <section class="screen" data-screen="check-record" hidden>
       <div class="head">
         <h2>Check record</h2>
         <p class="lead">This is the safety file for the model you picked. If any line below is missing or failed, the model cannot be installed.</p>
       </div>
-      <div class="sample-banner"><b>SAMPLE DATA</b> — this check record is placeholder content. Source, commit and SHA-256 are fake and start with “sample-”.</div>
+      <div class="source-banner" id="bannerRecord"></div>
 
       <div class="cols b grow">
         <section class="card" id="recordMain"></section>
@@ -165,23 +166,29 @@
       </div>
     </section>
 
-    <!-- ================= 05 Install & wire (sample simulation) ================= -->
+    <!-- ================= 05 Install & wire ================= -->
     <section class="screen" data-screen="install" hidden>
       <div class="head">
         <h2>Install &amp; wire</h2>
-        <p class="lead">In the real product this installs the pinned runtime and model, then reads your folder and tests it on real questions. In v0.2 this is a sample simulation — nothing is downloaded or installed.</p>
+        <p class="lead">Nothing is downloaded. Point at a model file on this machine and the console verifies it against its expected-hash pin — then builds the record.</p>
       </div>
-      <div class="sample-banner"><b>SAMPLE SIMULATION</b> — no download, install or indexing happens in v0.2. Every step, timing and answer below is placeholder content.</div>
+      <div class="source-banner" id="bannerInstall"></div>
 
       <div class="cols b grow">
         <section class="card">
-          <h3>Activity</h3>
+          <h3>Verification</h3>
+          <div class="verify-row" id="installVerify" hidden>
+            <label class="small muted" for="fileInput">Model file on this machine — path, or relative to the data directory</label>
+            <div class="verify-controls">
+              <input id="fileInput" type="text" class="text-input" placeholder="models/…" autocomplete="off" spellcheck="false">
+              <button class="btn sm" id="verifyFile" type="button">Verify file</button>
+            </div>
+            <div class="small dim" id="verifyHint"></div>
+          </div>
           <div class="log" id="installLog"></div>
-          <div class="bar" style="margin-top:10px"><i id="installBar" style="width:0%"></i></div>
+          <div class="bar" id="installBarWrap" style="margin-top:10px"><i id="installBar" style="width:0%"></i></div>
           <div class="note-box" id="installNote">
-            The download comes from the verified feed, not from wherever a link points.
-            <b>If the SHA-256 does not match the check record, the file is deleted and the install stops.</b>
-            (Designed behaviour — sample data in v0.2.)
+            Nothing is downloaded. The console hashes the file you point at and refuses it if the hash does not match the pin.
           </div>
         </section>
 
@@ -189,13 +196,13 @@
           <h3 id="questionsTitle">First test questions</h3>
           <div id="testQuestions"></div>
           <div class="note-box" id="acceptanceNote">
-            These three questions are the acceptance test. The answers, timings and cited rows go into your deployment record as evidence that it works on <b>your</b> data. (Sample.)
+            No acceptance test is run: v0.3 verifies the model file on disk. Chat, folder indexing and speed measurement are not wired.
           </div>
         </section>
       </div>
 
       <div class="foot">
-        <span class="muted small" id="installFoot">Sample install · no request leaves this machine</span>
+        <span class="muted small" id="installFoot">Reading install state…</span>
         <div class="btns">
           <button class="btn ghost" id="pauseInstall" type="button">Pause</button>
           <button class="btn" id="finishInstall" type="button" disabled>Finish — build the record</button>
@@ -203,13 +210,13 @@
       </div>
     </section>
 
-    <!-- ================= 06 Deployment record (sample) ================= -->
+    <!-- ================= 06 Deployment record ================= -->
     <section class="screen" data-screen="deployment" hidden>
       <div class="head">
         <h2>Deployment record</h2>
-        <p class="lead">Signed proof of what was installed, what was measured on this machine, and what was tested on your data. Export as PDF and keep it.</p>
+        <p class="lead">Proof of what was installed, what was measured on this machine, and what was tested. Export as PDF and keep it.</p>
       </div>
-      <div class="sample-banner"><b>SAMPLE DATA</b> — this deployment record is placeholder content. It is not signed, not measured and not a real acceptance test.</div>
+      <div class="source-banner" id="bannerDeployment"></div>
 
       <div class="cols a grow">
         <section class="card doc" id="deploymentDoc"></section>
@@ -225,13 +232,13 @@
       </div>
     </section>
 
-    <!-- ================= 07 Home &amp; feed (sample) ================= -->
+    <!-- ================= 07 Home & feed ================= -->
     <section class="screen" data-screen="home" hidden>
       <div class="head">
-        <h2 id="homeGreeting">Good afternoon — everything is running on this machine</h2>
-        <p class="lead">What changed since your last visit, and what your subscription keeps checking for you.</p>
+        <h2 id="homeGreeting">Everything is running on this machine</h2>
+        <p class="lead">What changed since your last visit, and what the console checks for you.</p>
       </div>
-      <div class="sample-banner"><b>SAMPLE DATA</b> — the feed, advisories, update, measurements and licence shown here are placeholder content. No feed or licence service is live in v0.2.</div>
+      <div class="source-banner" id="bannerHome"></div>
 
       <div class="statrow" id="homeStats"></div>
 
@@ -247,8 +254,8 @@
       <div class="foot">
         <span class="muted small" id="homeFoot"></span>
         <div class="btns">
-          <button class="btn ghost" id="homeUpdates" type="button" disabled title="Sample screen — updates are not wired in v0.2">Updates</button>
-          <button class="btn" id="homeChat" type="button" disabled title="Sample screen — chat is not wired in v0.2">Open chat</button>
+          <button class="btn ghost" id="homeUpdates" type="button" disabled title="Not wired in v0.3">Updates</button>
+          <button class="btn" id="homeChat" type="button" disabled title="Not wired in v0.3">Open chat</button>
         </div>
       </div>
     </section>

@@ -7,19 +7,24 @@ GET/HEAD only; static files come from ``web/`` with a path-traversal guard.
 No outbound network calls are made by the server itself. Every response carries
 a same-origin Content-Security-Policy so the browser UI cannot call out either.
 
+Data source
+-----------
+When the data directory (default ``console/data``, never committed) contains a
+catalogue file, the console works in **local mode**: check records, install
+verification, the deployment record and the Home feed are computed from the
+actual local files. Otherwise it falls back to the labelled synthetic fixture
+in ``sample_data.py``. Every response says which source it used.
+
 Routes
 ------
 GET /api/health          service + version
 GET /api/machine         live read-only probe + readiness assessment (step 1)
-GET /api/needs           the three sample needs (step 2)
-GET /api/catalog         sample model catalogue with fit for this machine (step 3)
-GET /api/check-record    sample check record for ?model=<id> (step 4)
-GET /api/install         sample install plan + test questions (step 5)
-GET /api/deployment      sample deployment record for this machine (step 6)
-GET /api/feed            sample Home feed + status (Home)
-
-Screens 2–6 and Home use SAMPLE DATA from ``sample_data.py``; every payload says
-``"sample": true`` and carries the sample notice.
+GET /api/needs           the three needs + context spec (step 2)
+GET /api/catalog         catalogue with fit for this machine (step 3)
+GET /api/check-record    check record for ?model=<id> [&file=<path>] (step 4)
+GET /api/install         install plan / file verification for ?model= [&file=] (step 5)
+GET /api/deployment      deployment record for ?model= [&file=] (step 6)
+GET /api/feed            Home feed + status (Home)
 """
 
 from __future__ import annotations
@@ -29,7 +34,7 @@ import os
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, catalog, sample_data
+from . import __version__, catalog, localdata, product, sample_data
 from .assess import assess
 from .probe import collect_machine
 
@@ -63,9 +68,11 @@ def create_server(
     probe_fn=collect_machine,
     assess_fn=assess,
     verbose: bool = False,
+    data_dir: str | None = None,
 ) -> ThreadingHTTPServer:
     """Create the HTTP server. ``port=0`` lets the OS pick a free port."""
     web_root = os.path.realpath(web_dir)
+    data_root = localdata.resolve_data_dir(data_dir)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = f"TicoConsole/{__version__}"
@@ -124,6 +131,9 @@ def create_server(
                 values = query.get(name)
                 return values[0] if values else None
 
+            local = localdata.is_local_mode(data_root)
+            mode = "local" if local else "fixture"
+
             if path == "/api/health":
                 return self._json(200, {
                     "ok": True,
@@ -132,60 +142,91 @@ def create_server(
                 })
             if path == "/api/machine":
                 machine = probe_fn()
-                return self._json(200, {"machine": machine, "assessment": assess_fn(machine)})
-            if path == "/api/needs":
                 return self._json(200, {
-                    "sample": True,
-                    "notice": sample_data.SAMPLE_NOTICE,
-                    "needs": catalog.needs(),
-                    "context": catalog.context_spec(),
-                    "plan": sample_data.PLAN,
-                    "client": sample_data.CLIENT,
+                    "machine": machine,
+                    "assessment": assess_fn(machine),
+                    "sample": False,
+                    "mode": mode,
+                    "data_source": "probe",
+                    "data_source_label": product.SOURCE_LABELS["probe"],
+                    "notice": "LIVE PROBE — read-only facts read from this machine just now.",
                 })
+            if path == "/api/needs":
+                if local:
+                    payload = localdata.needs_payload(data_root)
+                else:
+                    payload = {
+                        **catalog.fixture_fields(),
+                        "needs": catalog.needs(),
+                        "context": catalog.context_spec(),
+                        "plan": sample_data.PLAN,
+                        "client": sample_data.CLIENT,
+                    }
+                return self._json(200, payload)
             if path == "/api/catalog":
-                need = catalog.normalise_need(arg("need"))
-                context = catalog.clamp_context(arg("context"))
                 machine = probe_fn()
-                return self._json(200, catalog.catalogue(need, machine, context))
+                if local:
+                    payload = localdata.catalogue_payload(
+                        data_root, arg("need"), machine, arg("context")
+                    )
+                else:
+                    payload = catalog.catalogue(arg("need"), machine, arg("context"))
+                return self._json(200, payload)
             if path == "/api/check-record":
                 model_id = arg("model")
                 if model_id is None:
                     return self._not_found()
-                record = catalog.check_record(
-                    model_id,
-                    machine=probe_fn(),
-                    context_tokens=arg("context"),
-                )
+                if local:
+                    record = localdata.check_record_payload(
+                        data_root, model_id, probe_fn(), arg("context"),
+                        file_arg=arg("file"),
+                    )
+                else:
+                    record = catalog.check_record(
+                        model_id, machine=probe_fn(), context_tokens=arg("context")
+                    )
                 if record is None:
                     return self._not_found()
                 return self._json(200, record)
             if path == "/api/install":
-                plan = catalog.install_plan(
-                    arg("model"),
-                    catalog.normalise_need(arg("need")),
-                    machine=probe_fn(),
-                    context_tokens=arg("context"),
-                )
+                if local:
+                    plan = localdata.install_payload(
+                        data_root, arg("model"), arg("need"), probe_fn(),
+                        arg("context"), file_arg=arg("file"),
+                    )
+                else:
+                    plan = catalog.install_plan(
+                        arg("model"), arg("need"), machine=probe_fn(),
+                        context_tokens=arg("context"),
+                    )
                 if plan is None:
                     return self._not_found()
                 return self._json(200, plan)
             if path == "/api/deployment":
-                record = catalog.deployment_record(
-                    arg("model"),
-                    catalog.normalise_need(arg("need")),
-                    probe_fn(),
-                    context_tokens=arg("context"),
-                )
+                if local:
+                    record = localdata.deployment_payload(
+                        data_root, arg("model"), arg("need"), probe_fn(),
+                        arg("context"), file_arg=arg("file"),
+                    )
+                else:
+                    record = catalog.deployment_record(
+                        arg("model"), arg("need"), probe_fn(),
+                        context_tokens=arg("context"),
+                    )
                 if record is None:
                     return self._not_found()
                 return self._json(200, record)
             if path == "/api/feed":
-                payload = catalog.feed(
-                    arg("model"),
-                    probe_fn(),
-                    context_tokens=arg("context"),
-                    need=arg("need"),
-                )
+                if local:
+                    payload = localdata.feed_payload(
+                        data_root, arg("model"), probe_fn(),
+                        context_tokens=arg("context"), need=arg("need"),
+                    )
+                else:
+                    payload = catalog.feed(
+                        arg("model"), probe_fn(),
+                        context_tokens=arg("context"), need=arg("need"),
+                    )
                 if payload is None:
                     return self._not_found()
                 return self._json(200, payload)
@@ -216,4 +257,5 @@ def create_server(
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     httpd.web_root = web_root
+    httpd.data_root = data_root
     return httpd

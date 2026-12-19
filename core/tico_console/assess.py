@@ -35,7 +35,7 @@ _TIERS = {
             ("Chat", "14B–32B models fully on the GPU · replies feel instant"),
             ("Ask your documents", "up to 1,000 pages indexed locally · answers in a few seconds"),
             ("Streamed models", "larger mixture-of-experts models read from disk"),
-            ("Fine-tuning", "small LoRA runs fit at 24 GB+ — hand off to Unsloth Studio"),
+            ("Fine-tuning", "small LoRA runs fit at 24 GB+ — hand off to FineTuneKit Studio"),
         ],
     },
     "medium": {
@@ -77,30 +77,30 @@ _TIERS = {
     },
     "cpu": {
         "headline": (
-            "No usable NVIDIA GPU was found. Models run on the CPU: 3B–8B models "
+            "No usable GPU was found. Models run on the CPU: 3B–8B models "
             "work with 16 GB+ of system memory, but answers are slow."
         ),
         "lines": [
             ("Chat", "small models (3B–8B) run on the CPU — slow but private"),
             ("Ask your documents", "possible for small sets · indexing takes longer"),
-            ("Upgrade", "an NVIDIA GPU with 8 GB+ makes this dramatically faster"),
+            ("Upgrade", "a GPU with 8 GB+ VRAM makes this dramatically faster"),
             ("Fine-tuning", "not on the CPU"),
         ],
     },
     "unsupported": {
         "headline": (
             "This operating system is not supported in this build — the console "
-            "reads Windows and Linux machines only."
+            "reads Contoso OS and OpenOS machines only."
         ),
         "lines": [],
     },
     "not_ready": {
         "headline": (
-            "This machine does not meet the minimum for local AI: an NVIDIA GPU "
+            "This machine does not meet the minimum for local AI: a GPU "
             "with 6 GB+ of VRAM, or 16 GB+ of system memory to run on the CPU."
         ),
         "lines": [
-            ("Minimum", "NVIDIA GPU with 6 GB+ VRAM, or 16 GB+ of system memory"),
+            ("Minimum", "GPU with 6 GB+ VRAM, or 16 GB+ of system memory"),
         ],
     },
 }

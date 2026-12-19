@@ -5,6 +5,12 @@
 Everything in this module only reads: it never writes to disk, installs
 software, changes settings or sends anything over the network.
 
+Facts are real: OS build, architecture, logical cores, physical memory, VRAM,
+driver version, disks and runtime presence. Hardware and OS are **labelled
+generically** with the project's synthetic names (Contoso OS / OpenOS /
+Local GPU / Local CPU) — the probe never stores or displays vendor marketing
+strings.
+
 Public API
 ----------
 collect_machine() -> dict
@@ -21,14 +27,18 @@ import os
 import platform
 import re
 import shutil
-import subprocess
+import sys
 
 GIB = 1024 ** 3
-SUPPORTED_SYSTEMS = ("Windows", "Linux")
-NVIDIA_SMI_ARGS = (
-    "--query-gpu=name,memory.total,driver_version",
-    "--format=csv,noheader,nounits",
-)
+MIB = 1024 ** 2
+
+_OS_LABELS = {
+    "win": "Contoso OS",
+    "linux": "OpenOS",
+    "darwin": "Orchard OS",
+}
+
+_GPU_LABEL = "Local GPU"
 
 
 def _now_iso() -> str:
@@ -36,77 +46,24 @@ def _now_iso() -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Parsers (pure)
+# Normalisation helpers (pure)
 # --------------------------------------------------------------------------- #
 
-def parse_nvidia_smi(text: str) -> list[dict]:
-    """Parse ``nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits``.
-
-    One GPU per line, e.g. ``NVIDIA GeForce RTX 4070 SUPER, 12282, 610.60``.
-    Lines that cannot be parsed are skipped; a missing driver or memory value
-    is reported as ``None`` rather than failing the whole probe.
-    """
-    gpus: list[dict] = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        parts = [p.strip() for p in line.split(",")]
-        if len(parts) < 2 or not parts[0]:
-            continue
-        vram_mb = None
-        try:
-            vram_mb = int(float(parts[1]))
-        except ValueError:
-            vram_mb = None
-        driver = parts[2] if len(parts) > 2 and parts[2] not in ("", "N/A", "[N/A]") else None
-        gpus.append({
-            "name": parts[0],
-            "vram_mb": vram_mb,
-            "driver": driver,
-            "vendor": "nvidia",
-        })
-    return gpus
+def platform_kind(platform_string: str | None = None) -> str:
+    """Map ``sys.platform`` to ``win`` / ``linux`` / ``darwin`` / other."""
+    value = (sys.platform if platform_string is None else platform_string) or ""
+    if value.startswith("win"):
+        return "win"
+    if value.startswith("linux"):
+        return "linux"
+    if value.startswith("darwin"):
+        return "darwin"
+    return value or "unknown"
 
 
-def parse_os_release(text: str) -> dict:
-    """Parse ``/etc/os-release`` (KEY=VALUE, optional single/double quotes)."""
-    out: dict[str, str] = {}
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        out[key.strip()] = value
-    return out
-
-
-def parse_meminfo_kb(text: str) -> int | None:
-    """Return ``MemTotal`` from ``/proc/meminfo`` in kB, or ``None``."""
-    match = re.search(r"^MemTotal:\s*(\d+)\s*kB", text, re.M)
-    return int(match.group(1)) if match else None
-
-
-def parse_cpuinfo_model(text: str) -> str | None:
-    """Return the first ``model name`` from ``/proc/cpuinfo``, or ``None``."""
-    match = re.search(r"^model name\s*:\s*(.+)$", text, re.M)
-    return match.group(1).strip() if match else None
-
-
-def windows_product_name(product_name: str | None, build: int | None) -> str:
-    """Build the Windows product name the way Windows 11 reports it.
-
-    Windows 11 still writes ``ProductName = Windows 10 ...`` in the registry in
-    many installs; the build number is authoritative (22000 and above = 11).
-    """
-    name = (product_name or "Windows").strip()
-    prefix = "Windows 10"
-    if build is not None and build >= 22000 and name.startswith(prefix):
-        name = "Windows 11" + name[len(prefix):]
-    return name
+def os_label(kind: str) -> str:
+    """Display label for the platform kind (synthetic OS names)."""
+    return _OS_LABELS.get(kind, kind or "Unknown")
 
 
 def normalize_arch(machine: str | None) -> str:
@@ -130,27 +87,35 @@ def _with_vram_gb(gpus: list[dict]) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- #
-# Collectors
+# Parsers (pure)
 # --------------------------------------------------------------------------- #
 
-def _query_nvidia_smi() -> list[dict]:
-    """Ask nvidia-smi for GPU name, memory and driver. Never raises."""
-    exe = shutil.which("nvidia-smi")
-    if not exe:
-        return []
-    try:
-        result = subprocess.run(
-            [exe, *NVIDIA_SMI_ARGS],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if result.returncode != 0:
-        return []
-    return _with_vram_gb(parse_nvidia_smi(result.stdout))
+def parse_meminfo_kb(text: str) -> int | None:
+    """Return ``MemTotal`` from ``/proc/meminfo`` in kB, or ``None``."""
+    match = re.search(r"^MemTotal:\s*(\d+)\s*kB", text, re.M)
+    return int(match.group(1)) if match else None
 
+
+def parse_sysfs_vram_bytes(text: str) -> int | None:
+    """Parse the byte count in a sysfs DRM VRAM file (decimal, or 0x hex)."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw, 16) if raw.lower().startswith("0x") else int(raw, 10)
+    except ValueError:
+        return None
+
+
+def vram_bytes_to_mb(value: int | None) -> int | None:
+    if not value or value <= 0:
+        return None
+    return int(value // MIB)
+
+
+# --------------------------------------------------------------------------- #
+# Collectors
+# --------------------------------------------------------------------------- #
 
 def _disks_for(mounts) -> list[dict]:
     disks: list[dict] = []
@@ -167,52 +132,20 @@ def _disks_for(mounts) -> list[dict]:
     return disks
 
 
-# ---- Windows -------------------------------------------------------------- #
+# ---- win32 hosts (os.name == 'nt') ----------------------------------------- #
 
 def _windows_info() -> dict:
+    release = platform.release()
+    arch = normalize_arch(platform.machine())
     info = {
-        "os_name": "Windows",
+        "os_name": (os_label("win") + (" " + release if release else "")).strip(),
         "os_version": platform.version(),
-        "arch": normalize_arch(platform.machine()),
-        "cpu_model": None,
+        "arch": arch,
+        "cpu_model": f"Local CPU ({arch})",
         "memory_bytes": None,
         "elevated": False,
     }
     try:
-        import winreg
-
-        try:
-            with winreg.OpenKey(
-                winreg.HKEY_LOCAL_MACHINE,
-                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
-            ) as key:
-                def query(name):
-                    try:
-                        return winreg.QueryValueEx(key, name)[0]
-                    except OSError:
-                        return None
-
-                product = query("ProductName")
-                build_raw = query("CurrentBuildNumber") or query("CurrentBuild")
-                try:
-                    build = int(str(build_raw))
-                except (TypeError, ValueError):
-                    build = None
-                info["os_name"] = windows_product_name(product, build)
-        except OSError:
-            pass
-
-        try:
-            with winreg.OpenKey(
-                winreg.HKEY_LOCAL_MACHINE,
-                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
-            ) as key:
-                info["cpu_model"] = " ".join(
-                    str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).split()
-                )
-        except OSError:
-            pass
-
         class _MemoryStatusEx(ctypes.Structure):
             _fields_ = [
                 ("dwLength", ctypes.c_ulong),
@@ -235,37 +168,82 @@ def _windows_info() -> dict:
             info["elevated"] = bool(ctypes.windll.shell32.IsUserAnAdmin())
         except Exception:  # pragma: no cover - defensive, shell32 always exists
             info["elevated"] = False
-    except ImportError:  # pragma: no cover - not on Windows
+    except AttributeError:  # pragma: no cover - not on win32 hosts
         pass
     return info
+
+
+def _windows_gpus() -> list[dict]:
+    """Read display adapters from the generic adapter class registry key."""
+    gpus: list[dict] = []
+    try:
+        import winreg
+    except ImportError:  # pragma: no cover - not on win32 hosts
+        return gpus
+    class_path = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+    try:
+        root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, class_path)
+    except OSError:
+        return gpus
+    seen: set[tuple] = set()
+    with root:
+        index = 0
+        while True:
+            try:
+                sub = winreg.EnumKey(root, index)
+            except OSError:
+                break
+            index += 1
+            if not sub.isdigit():
+                continue
+            try:
+                with winreg.OpenKey(root, sub) as key:
+                    def query(name):
+                        try:
+                            return winreg.QueryValueEx(key, name)[0]
+                        except OSError:
+                            return None
+
+                    # Presence of a driver description means a real adapter entry.
+                    if not query("DriverDesc"):
+                        continue
+                    memory = query("HardwareInformation.qwMemorySize")
+                    driver = query("DriverVersion")
+            except OSError:
+                continue
+            vram_mb = vram_bytes_to_mb(int(memory)) if isinstance(memory, int) else None
+            key_id = (vram_mb, str(driver or ""))
+            if key_id in seen:
+                continue
+            seen.add(key_id)
+            gpus.append({
+                "name": _GPU_LABEL,
+                "vram_mb": vram_mb,
+                "driver": str(driver) if driver else None,
+            })
+    return _with_vram_gb(gpus)
 
 
 def _windows_disks() -> list[dict]:
     try:
         mounts = list(os.listdrives())
-    except Exception:  # pragma: no cover - only on very old/broken Windows
+    except Exception:  # pragma: no cover - only on very old/broken hosts
         mounts = [f"{c}:\\" for c in "CDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.exists(f"{c}:\\")]
     return _disks_for(mounts)
 
 
-# ---- Linux ---------------------------------------------------------------- #
+# ---- POSIX hosts ----------------------------------------------------------- #
 
 def _linux_info() -> dict:
+    arch = normalize_arch(platform.machine())
     info = {
-        "os_name": "Linux",
+        "os_name": os_label("linux"),
         "os_version": platform.release(),
-        "arch": normalize_arch(platform.machine()),
-        "cpu_model": None,
+        "arch": arch,
+        "cpu_model": f"Local CPU ({arch})",
         "memory_bytes": None,
         "elevated": hasattr(os, "geteuid") and os.geteuid() == 0,
     }
-    try:
-        with open("/etc/os-release", encoding="utf-8") as handle:
-            data = parse_os_release(handle.read())
-        info["os_name"] = data.get("PRETTY_NAME") or data.get("NAME") or "Linux"
-    except OSError:
-        pass
-
     try:
         with open("/proc/meminfo", encoding="utf-8") as handle:
             kb = parse_meminfo_kb(handle.read())
@@ -273,13 +251,33 @@ def _linux_info() -> dict:
             info["memory_bytes"] = kb * 1024
     except OSError:
         pass
-
-    try:
-        with open("/proc/cpuinfo", encoding="utf-8") as handle:
-            info["cpu_model"] = parse_cpuinfo_model(handle.read())
-    except OSError:
-        pass
     return info
+
+
+def _linux_gpus() -> list[dict]:
+    """Read DRM card VRAM totals from sysfs when they are exposed."""
+    gpus: list[dict] = []
+    drm = "/sys/class/drm"
+    try:
+        entries = sorted(os.listdir(drm))
+    except OSError:
+        return gpus
+    for entry in entries:
+        if not re.fullmatch(r"card\d+", entry):
+            continue
+        path = os.path.join(drm, entry, "device", "mem_info_vram_total")
+        try:
+            with open(path, encoding="utf-8") as handle:
+                vram_mb = vram_bytes_to_mb(parse_sysfs_vram_bytes(handle.read()))
+        except OSError:
+            continue
+        if vram_mb:
+            gpus.append({
+                "name": _GPU_LABEL,
+                "vram_mb": vram_mb,
+                "driver": None,
+            })
+    return _with_vram_gb(gpus)
 
 
 def _linux_disks() -> list[dict]:
@@ -296,58 +294,62 @@ def collect_machine() -> dict:
         {
           "captured_at": "<ISO-8601 with local offset>",
           "hostname": "...",
-          "system": "Windows" | "Linux" | ...,
+          "system": "Contoso OS" | "OpenOS" | ...,
           "supported": bool,                 # OS supported by this build
           "os": {"name", "version", "arch"},
           "cpu": {"model", "logical_cores"},
           "memory_gb": float,
-          "gpus": [{"name", "vram_mb", "vram_gb", "driver", "vendor"}],
+          "gpus": [{"name", "vram_mb", "vram_gb", "driver"}],
           "disks": [{"mount", "free_gb", "total_gb"}],
-          "runtimes": {"ollama": bool, "docker": bool},
+          "runtimes": {"runestone": bool, "containerkit": bool},
           "elevated": bool
         }
     """
-    system = platform.system()
-    supported = system in SUPPORTED_SYSTEMS
+    kind = platform_kind()
+    supported = kind in ("win", "linux")
 
-    if system == "Windows":
+    if kind == "win":
         info = _windows_info()
+        gpus = _windows_gpus()
         disks = _windows_disks()
-    elif system == "Linux":
+    elif kind == "linux":
         info = _linux_info()
+        gpus = _linux_gpus()
         disks = _linux_disks()
     else:
+        arch = normalize_arch(platform.machine())
         info = {
-            "os_name": system or "Unknown",
+            "os_name": os_label(kind),
             "os_version": platform.release(),
-            "arch": normalize_arch(platform.machine()),
-            "cpu_model": platform.processor() or None,
+            "arch": arch,
+            "cpu_model": f"Local CPU ({arch})",
             "memory_bytes": None,
             "elevated": False,
         }
+        gpus = []
         disks = []
 
     memory_bytes = info.get("memory_bytes")
     return {
         "captured_at": _now_iso(),
         "hostname": platform.node() or "",
-        "system": system,
+        "system": os_label(kind),
         "supported": supported,
         "os": {
-            "name": info.get("os_name") or system,
+            "name": info.get("os_name") or os_label(kind),
             "version": info.get("os_version") or "",
             "arch": info.get("arch") or "unknown",
         },
         "cpu": {
-            "model": info.get("cpu_model") or (platform.processor() or "unknown"),
+            "model": info.get("cpu_model") or f"Local CPU ({normalize_arch(platform.machine())})",
             "logical_cores": os.cpu_count() or 0,
         },
         "memory_gb": round(memory_bytes / GIB, 1) if memory_bytes else 0.0,
-        "gpus": _query_nvidia_smi(),
+        "gpus": gpus,
         "disks": disks,
         "runtimes": {
-            "ollama": shutil.which("ollama") is not None,
-            "docker": shutil.which("docker") is not None,
+            "runestone": shutil.which("runestone") is not None,
+            "containerkit": shutil.which("containerkit") is not None,
         },
         "elevated": bool(info.get("elevated")),
     }

@@ -1,25 +1,27 @@
 # Copyright 2026 Tico Internet LLC
 # SPDX-License-Identifier: Apache-2.0
-"""tico_console.catalog — pure screen logic for console v0.2 (steps 2–6 + Home).
+"""tico_console.catalog — pure screen logic for the console (steps 2–6 + Home).
 
-Everything here is a pure function over (sample data, machine snapshot, user
-choices). No I/O, no network. The model catalogue, check records, licence,
-advisories and acceptance questions are SAMPLE DATA from ``sample_data.py``;
-every response carries ``"sample": True`` so the UI can label it.
+Everything here is a pure function over (catalogue records, machine snapshot,
+user choices). No I/O, no network. The fixture catalogue, check records,
+licence copy, advisories and acceptance questions come from ``sample_data.py``;
+every fixture response carries ``"sample": True`` and the synthetic-fixture
+notice. Real local data (``localdata.py``) reuses the fit maths, the machine
+summary and the copy helpers in this module.
 
 Fit and speed are **planning estimates** for this machine class, not
-measurements: the sample model specs are combined with the probed GPU/VRAM,
-RAM and free disk. A real deployment measures the machine.
+measurements: model specs are combined with the probed GPU/VRAM, RAM and free
+disk. A real deployment measures the machine.
 """
 
 from __future__ import annotations
 
 import copy
 
-from . import sample_data
+from . import product, sample_data
 from .assess import assess
 
-DEFAULT_MODEL_ID = "qwen4-35b-a3b"
+DEFAULT_MODEL_ID = "kestrel-4-35b-a3b"
 
 _VERDICT_PILL = {
     "fits": "ok",
@@ -28,15 +30,26 @@ _VERDICT_PILL = {
     "wont_fit": "bad",
 }
 
-_FIT_BASIS = (
+FIT_BASIS = (
     "Planning estimate: model weights + KV cache at the chosen context, minus "
-    "headroom kept for the system. Sample model specs — not a measurement."
+    "headroom kept for the system. Model specs from the catalogue — not a measurement."
 )
 
 
 # --------------------------------------------------------------------------- #
 # Small helpers
 # --------------------------------------------------------------------------- #
+
+def fixture_fields() -> dict:
+    """Data-source fields shared by every synthetic-fixture response."""
+    return {
+        "sample": True,
+        "notice": sample_data.SAMPLE_NOTICE,
+        "data_source": "fixture",
+        "data_source_label": product.SOURCE_LABELS["fixture"],
+        "mode": "fixture",
+    }
+
 
 def _model(model_id: str | None) -> dict | None:
     for model in sample_data.MODELS:
@@ -55,12 +68,12 @@ def _public_model(model: dict) -> dict:
 
 
 def normalise_need(need: str | None) -> str:
-    valid = {item["id"] for item in sample_data.NEEDS}
+    valid = {item["id"] for item in product.NEEDS}
     return need if need in valid else "documents"
 
 
 def clamp_context(value) -> int:
-    spec = sample_data.CONTEXT
+    spec = product.CONTEXT
     try:
         number = int(float(value))
     except (TypeError, ValueError):
@@ -69,11 +82,11 @@ def clamp_context(value) -> int:
 
 
 def context_spec() -> dict:
-    return copy.deepcopy(sample_data.CONTEXT)
+    return copy.deepcopy(product.CONTEXT)
 
 
 def needs() -> list[dict]:
-    return copy.deepcopy(sample_data.NEEDS)
+    return copy.deepcopy(product.NEEDS)
 
 
 def best_gpu(machine: dict | None) -> dict | None:
@@ -125,10 +138,11 @@ def _fmt_number(value: float) -> str:
 # Fit (pure, estimate)
 # --------------------------------------------------------------------------- #
 
-def fit_model(model: dict, machine: dict | None, context_tokens=None) -> dict:
-    """Return the fit verdict for one sample model on this machine (estimate)."""
+def fit_model(model: dict, machine: dict | None, context_tokens=None,
+              sample: bool = True) -> dict:
+    """Return the fit verdict for one model on this machine (estimate)."""
     context = clamp_context(context_tokens)
-    headroom = float(sample_data.CONTEXT["headroom_gb"])
+    headroom = float(product.CONTEXT["headroom_gb"])
     vram_gb = _vram_gb(machine)
     ram_gb = _ram_gb(machine)
     free_disk_gb = _free_disk_gb(machine)
@@ -145,7 +159,7 @@ def fit_model(model: dict, machine: dict | None, context_tokens=None) -> dict:
 
     if vram_gb <= 0:
         label = "Won't fit"
-        detail = "no NVIDIA GPU detected — run the Machine check"
+        detail = "no compatible GPU detected — run the Machine check"
     elif gpu_need_exact <= budget:
         verdict = "fits"
         label = "Fits on GPU"
@@ -195,8 +209,8 @@ def fit_model(model: dict, machine: dict | None, context_tokens=None) -> dict:
         "context_tokens": context,
         "est_decode_tps": tps,
         "estimated": True,
-        "estimate_basis": _FIT_BASIS,
-        "sample": True,
+        "estimate_basis": FIT_BASIS,
+        "sample": bool(sample),
     }
 
 
@@ -204,7 +218,7 @@ def catalogue(need: str | None, machine: dict | None, context_tokens=None) -> di
     """The Choose-a-model screen payload for one need and context length."""
     need_id = normalise_need(need)
     context = clamp_context(context_tokens)
-    headroom = float(sample_data.CONTEXT["headroom_gb"])
+    headroom = float(product.CONTEXT["headroom_gb"])
 
     rows = []
     fits = partial = won = 0
@@ -224,12 +238,11 @@ def catalogue(need: str | None, machine: dict | None, context_tokens=None) -> di
 
     runnable = fits + partial
     return {
-        "sample": True,
-        "notice": sample_data.SAMPLE_NOTICE,
+        **fixture_fields(),
         "need": need_id,
         "context_tokens": context,
         "headroom_gb": headroom,
-        "fit_basis": _FIT_BASIS,
+        "fit_basis": FIT_BASIS,
         "models": rows,
         "counts": {
             "total": len(rows),
@@ -246,7 +259,7 @@ def catalogue(need: str | None, machine: dict | None, context_tokens=None) -> di
 # Check record (step 4)
 # --------------------------------------------------------------------------- #
 
-def _run_mode_text(fit: dict, vram_gb: float) -> str:
+def run_mode_text(fit: dict, vram_gb: float) -> str:
     verdict = fit["verdict"]
     if verdict == "fits":
         return "Fully on the GPU"
@@ -268,12 +281,14 @@ def check_record(model_id: str | None, machine: dict | None = None,
     record["size_gb"] = model["size_gb"]
     fit = fit_model(model, machine, context_tokens)
     record["run_mode"] = (
-        _run_mode_text(fit, _vram_gb(machine)) if machine is not None
+        run_mode_text(fit, _vram_gb(machine)) if machine is not None
         else "Set at fit time for this machine"
     )
     record["fit"] = fit
-    record["sample"] = True
-    record["notice"] = sample_data.SAMPLE_NOTICE
+    record.update(fixture_fields())
+    record["verified"] = True
+    record["install_allowed"] = fit["verdict"] != "wont_fit"
+    record["refusal_reason"] = None if record["install_allowed"] else f"Refused: {fit['detail']} on this machine."
     return record
 
 
@@ -297,7 +312,7 @@ def install_plan(model_id: str | None, need: str | None,
         )
         loaded_label = "Model loaded (fully on the GPU)"
     elif fit["verdict"] in ("partial", "streams"):
-        running_mode = _run_mode_text(fit, summary["vram_gb"] or 0.0)
+        running_mode = run_mode_text(fit, summary["vram_gb"] or 0.0)
         loaded_meta = f"{running_mode} · sample"
         loaded_label = f"Model loaded ({'streamed from disk' if fit['verdict'] == 'streams' else 'partial offload'})"
     else:
@@ -307,7 +322,7 @@ def install_plan(model_id: str | None, need: str | None,
     steps = [
         {
             "key": "runtime",
-            "label": "Runtime <b>Ollama (pinned 0.6.x, sample)</b> installed",
+            "label": "Runtime <b>Runestone (pinned 0.6.x, sample)</b> installed",
             "meta": "sample package",
             "sample": True,
         },
@@ -370,12 +385,18 @@ def install_plan(model_id: str | None, need: str | None,
         sample_data.TEST_QUESTIONS["documents" if need_id == "documents" else "chat"]
     )
     return {
-        "sample": True,
-        "notice": sample_data.SAMPLE_NOTICE,
+        **fixture_fields(),
         "install_note": (
-            "SAMPLE simulation — nothing is downloaded, installed or indexed in v0.2. "
-            "The steps, timings and answers are placeholder content."
+            "SAMPLE simulation — no local data directory is configured; nothing is "
+            "downloaded, installed or indexed. The steps, timings and answers are "
+            "placeholder content."
         ),
+        "awaiting_file": False,
+        "expected_file": None,
+        "file_arg": None,
+        "verification": None,
+        "install_allowed": True,
+        "refusal_reason": None,
         "model_id": model["id"],
         "model_name": model["name"],
         "quant": model["quant"],
@@ -428,10 +449,10 @@ def deployment_record(model_id: str | None, need: str | None,
     )
 
     return {
-        "sample": True,
-        "notice": sample_data.SAMPLE_NOTICE,
+        **fixture_fields(),
         "record_id": base["record_id"],
         "date": base["date"],
+        "blocked": False,
         "client": copy.deepcopy(sample_data.CLIENT),
         "machine": summary,
         "assessment": {
@@ -516,8 +537,9 @@ def feed(model_id: str | None, machine: dict | None,
     )
 
     return {
-        "sample": True,
-        "notice": sample_data.SAMPLE_NOTICE,
+        **fixture_fields(),
+        "feed_configured": True,
+        "empty_state": None,
         "installed": {
             "model_id": model["id"],
             "model_name": model["name"],
@@ -553,9 +575,11 @@ def feed(model_id: str | None, machine: dict | None,
         "machine": {
             **summary,
             "disk_label": disk_label,
+            "gpu_memory_label": f"{vram_used:g} / {vram_total:g} GB (sample)",
             "last_check": "today 12:50 — passed (sample)",
             "rollback": "snapshot S-0000 · 12:47 (sample)",
             "model_loaded": "2 h 14 min (sample)",
+            "installed_label": "18 Dec 2026 (sample) · record DR-SAMPLE-0000",
         },
         "sparkline_points": base["sparkline_points"],
         "sparkline_caption": base["sparkline_caption"],
@@ -563,6 +587,11 @@ def feed(model_id: str | None, machine: dict | None,
         "next_feed": base["next_feed"],
         "blocked_installed": base["blocked_installed"],
         "verified_models": len(sample_data.MODELS),
+        "footer": (
+            "Next weekly feed: " + base["next_feed"] + " · " +
+            str(len(sample_data.MODELS)) + " sample models · " +
+            str(base["blocked_installed"]) + " blocked models installed"
+        ),
         "need": need_id,
         "context_tokens": context,
     }

@@ -13,20 +13,19 @@ from tico_console.server import create_server
 FAKE_MACHINE = {
     "captured_at": "2026-12-18T13:00:00-05:00",
     "hostname": "TEST-BOX",
-    "system": "Windows",
+    "system": "Contoso OS",
     "supported": True,
-    "os": {"name": "Windows 11 Home", "version": "10.0.26300", "arch": "x64"},
-    "cpu": {"model": "Intel(R) Core(TM) i7-14700F", "logical_cores": 28},
+    "os": {"name": "Contoso OS 11", "version": "10.0.26300", "arch": "x64"},
+    "cpu": {"model": "Local CPU (x64)", "logical_cores": 28},
     "memory_gb": 63.7,
     "gpus": [{
-        "name": "NVIDIA GeForce RTX 4070 SUPER",
+        "name": "RenderGPU RX 4070 SUPER",
         "vram_mb": 12282,
         "vram_gb": 12.0,
-        "driver": "610.60",
-        "vendor": "nvidia",
+        "driver": "32.0.16.1060",
     }],
     "disks": [{"mount": "D:\\", "free_gb": 5591.5, "total_gb": 7451.9}],
-    "runtimes": {"ollama": True, "docker": True},
+    "runtimes": {"runestone": True, "containerkit": True},
     "elevated": False,
 }
 
@@ -41,9 +40,10 @@ class _FakeProbe:
 
 
 @pytest.fixture(scope="module")
-def live_server():
+def live_server(tmp_path_factory):
+    empty_data = tmp_path_factory.mktemp("empty-data")  # no catalogue.json -> fixture mode
     fake_probe = _FakeProbe()
-    httpd = create_server(port=0, probe_fn=fake_probe)
+    httpd = create_server(port=0, probe_fn=fake_probe, data_dir=str(empty_data))
     host, port = httpd.server_address
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -80,6 +80,9 @@ def test_machine_endpoint_returns_probe_and_assessment(live_server):
     assert payload["machine"]["hostname"] == "TEST-BOX"
     assert payload["assessment"]["label"] == "READY"
     assert payload["assessment"]["tier"] == "medium"
+    assert payload["sample"] is False
+    assert payload["data_source"] == "probe"
+    assert payload["mode"] == "fixture"
 
 
 def test_machine_endpoint_runs_a_fresh_probe_on_every_call(live_server):
@@ -97,6 +100,7 @@ def test_index_html_is_served(live_server):
     assert "Tico Private AI Console" in text
     assert "Machine check" in text
     assert 'src="app.js"' in text
+    assert 'id="sourceChip"' in text
 
 
 def test_static_assets_are_served(live_server):
@@ -158,7 +162,7 @@ def test_post_is_rejected(live_server):
 
 
 # --------------------------------------------------------------------------- #
-# v0.2 sample-driven routes
+# v0.3 fixture-mode routes (no local data directory configured)
 # --------------------------------------------------------------------------- #
 
 def _get_json(url):
@@ -175,10 +179,12 @@ def test_csp_header_forbids_external_requests(live_server):
         assert "script-src 'self'" in csp, path
 
 
-def test_needs_endpoint_is_sample_labelled(live_server):
+def test_needs_endpoint_is_fixture_labelled(live_server):
     status, _, payload = _get_json(live_server["base"] + "/api/needs")
     assert status == 200
     assert payload["sample"] is True
+    assert payload["data_source"] == "fixture"
+    assert "Synthetic fixture" in payload["data_source_label"]
     assert "SAMPLE DATA" in payload["notice"]
     assert [n["id"] for n in payload["needs"]] == ["chat", "documents", "fine_tune"]
     assert payload["context"]["default"] == 8000
@@ -194,15 +200,16 @@ def test_catalog_endpoint_computes_fit_for_this_machine(live_server):
     assert status == 200
     assert live_server["probe"].calls == before + 1
     assert payload["sample"] is True
+    assert payload["data_source"] == "fixture"
     assert payload["context_tokens"] == 8000
     assert payload["counts"] == {
         "total": 6, "fits": 3, "partial": 2, "wont_fit": 1, "runnable": 5,
     }
     by_id = {row["id"]: row for row in payload["models"]}
-    assert by_id["qwen3.5-9b"]["fit"]["verdict"] == "fits"
-    assert by_id["qwen4-35b-a3b"]["fit"]["verdict"] == "streams"
-    assert by_id["deepseek-r1-distill-32b"]["fit"]["verdict"] == "wont_fit"
-    assert payload["machine"]["gpu_name"] == "NVIDIA GeForce RTX 4070 SUPER"
+    assert by_id["kestrel-3.5-9b"]["fit"]["verdict"] == "fits"
+    assert by_id["kestrel-4-35b-a3b"]["fit"]["verdict"] == "streams"
+    assert by_id["deepcurrent-r1-distill-32b"]["fit"]["verdict"] == "wont_fit"
+    assert payload["machine"]["gpu_name"] == "RenderGPU RX 4070 SUPER"
 
 
 def test_catalog_defaults_and_clamps_query(live_server):
@@ -226,14 +233,16 @@ def test_catalog_fine_tune_is_empty(live_server):
 
 def test_check_record_endpoint(live_server):
     status, _, payload = _get_json(
-        live_server["base"] + "/api/check-record?model=qwen4-35b-a3b&context=8000"
+        live_server["base"] + "/api/check-record?model=kestrel-4-35b-a3b&context=8000"
     )
     assert status == 200
     assert payload["sample"] is True
+    assert payload["data_source"] == "fixture"
     assert payload["id"] == "CR-SAMPLE-0005"
     assert payload["sha256"].startswith("sample-")
     assert payload["run_mode"] == "Streamed — model is larger than 12 GB VRAM"
     assert len(payload["checks"]) == 7
+    assert payload["install_allowed"] is True
 
 
 def test_check_record_unknown_model_is_404(live_server):
@@ -247,12 +256,13 @@ def test_check_record_unknown_model_is_404(live_server):
     assert status == 404 and payload == {"error": "not_found"}
 
 
-def test_install_endpoint_is_sample(live_server):
+def test_install_endpoint_is_fixture(live_server):
     status, _, payload = _get_json(
-        live_server["base"] + "/api/install?model=qwen4-35b-a3b&need=documents&context=8000"
+        live_server["base"] + "/api/install?model=kestrel-4-35b-a3b&need=documents&context=8000"
     )
     assert status == 200
     assert payload["sample"] is True
+    assert payload["data_source"] == "fixture"
     assert "nothing is downloaded" in payload["install_note"]
     assert len(payload["test_questions"]) == 3
     assert any(step["key"] == "index" for step in payload["steps"])
@@ -262,16 +272,17 @@ def test_install_endpoint_is_sample(live_server):
     assert status == 404 and payload == {"error": "not_found"}
 
 
-def test_deployment_endpoint_is_sample_and_uses_machine(live_server):
+def test_deployment_endpoint_is_fixture_and_uses_machine(live_server):
     status, _, payload = _get_json(
-        live_server["base"] + "/api/deployment?model=qwen4-35b-a3b&need=documents&context=8000"
+        live_server["base"] + "/api/deployment?model=kestrel-4-35b-a3b&need=documents&context=8000"
     )
     assert status == 200
     assert payload["sample"] is True
+    assert payload["data_source"] == "fixture"
     assert "SAMPLE DATA" in payload["notice"]
     assert payload["model"]["sha256"].startswith("sample-")
     assert payload["measured"]["sample"] is True
-    assert payload["machine"]["gpu_name"] == "NVIDIA GeForce RTX 4070 SUPER"
+    assert payload["machine"]["gpu_name"] == "RenderGPU RX 4070 SUPER"
     assert payload["acceptance"]["sample"] is True
     assert payload["plan"]["sample"] is True
     status, _, payload = _get_json(
@@ -280,10 +291,11 @@ def test_deployment_endpoint_is_sample_and_uses_machine(live_server):
     assert status == 404 and payload == {"error": "not_found"}
 
 
-def test_feed_endpoint_is_sample(live_server):
+def test_feed_endpoint_is_fixture(live_server):
     status, _, payload = _get_json(live_server["base"] + "/api/feed?context=8000")
     assert status == 200
     assert payload["sample"] is True
+    assert payload["data_source"] == "fixture"
     assert payload["installed"]["sample"] is True
     assert all(item["sample"] is True for item in payload["items"])
     assert payload["stats"][2]["value"] == "0"
@@ -294,25 +306,27 @@ def test_feed_endpoint_is_sample(live_server):
     assert status == 404 and payload == {"error": "not_found"}
 
 
-def test_index_has_all_seven_screens(live_server):
+def test_index_has_all_seven_screens_and_source_banners(live_server):
     status, _, body = _get(live_server["base"] + "/")
     assert status == 200
     text = body.decode("utf-8")
     for route in ("check", "need", "models", "check-record", "install", "deployment", "home"):
         assert f'data-screen="{route}"' in text, route
-    assert "SAMPLE DATA" in text
-    assert "SAMPLE SIMULATION" in text
+    for banner in ("bannerCheck", "bannerNeed", "bannerModels", "bannerRecord",
+                   "bannerInstall", "bannerDeployment", "bannerHome"):
+        assert f'id="{banner}"' in text, banner
     assert "https://" not in text and "http://" not in text
 
 
-def test_v02_static_script_mentions_new_endpoints(live_server):
+def test_static_script_mentions_endpoints_and_sources(live_server):
     status, _, body = _get(live_server["base"] + "/app.js")
     assert status == 200
     text = body.decode("utf-8")
     for endpoint in ("/api/needs", "/api/catalog", "/api/check-record",
                      "/api/install", "/api/deployment", "/api/feed"):
         assert endpoint in text, endpoint
-    assert "SAMPLE" in text
+    for label in ("SYNTHETIC FIXTURE", "REAL LOCAL DATA", "LIVE PROBE"):
+        assert label in text, label
     assert "Sample licence — demo only" in text
 
 
@@ -320,5 +334,5 @@ def test_machine_and_catalog_probe_counts_are_separate(live_server):
     before = live_server["probe"].calls
     _get(live_server["base"] + "/api/machine")
     _get(live_server["base"] + "/api/feed")
-    _get(live_server["base"] + "/api/check-record?model=qwen3.5-9b")
+    _get(live_server["base"] + "/api/check-record?model=kestrel-3.5-9b")
     assert live_server["probe"].calls == before + 3

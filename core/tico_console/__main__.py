@@ -8,7 +8,7 @@ import argparse
 import threading
 import webbrowser
 
-from . import __version__
+from . import __version__, localdata
 from .server import DEFAULT_PORT, HOST, create_server
 
 
@@ -17,22 +17,29 @@ def main(argv: list[str] | None = None) -> int:
         prog="tico_console",
         description=(
             "Tico Private AI Console — local web console. "
-            "v0.2: Machine check (live, read-only) and sample-driven steps 2–6 + Home."
+            "v0.3: live machine check, real local file verification against console/data, "
+            "and a labelled synthetic fixture when no local data directory exists."
         ),
     )
     parser.add_argument(
         "--port", type=int, default=DEFAULT_PORT,
         help=f"port on {HOST} (default {DEFAULT_PORT}; 0 picks a free port)",
     )
+    parser.add_argument(
+        "--data-dir", default=None,
+        help="local data directory (default: console/data, or $TICO_CONSOLE_DATA_DIR)",
+    )
     parser.add_argument("--no-open", action="store_true", help="do not open the default browser")
     parser.add_argument("--verbose", action="store_true", help="log every request to stderr")
     parser.add_argument("--version", action="version", version=f"tico_console {__version__}")
     args = parser.parse_args(argv)
 
-    httpd = create_server(port=args.port, verbose=args.verbose)
+    data_dir = localdata.resolve_data_dir(args.data_dir)
+    httpd = create_server(port=args.port, verbose=args.verbose, data_dir=data_dir)
     host, port = httpd.server_address[0], httpd.server_address[1]
     url = f"http://{host}:{port}/"
     print(f"Tico Private AI Console {__version__}")
+    print(f"Data directory: {data_dir} ({'local data' if localdata.is_local_mode(data_dir) else 'not configured — synthetic fixture'})")
     print(f"Open {url}   (Ctrl+C to stop)")
     if not args.no_open:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()
