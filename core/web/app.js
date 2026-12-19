@@ -1701,7 +1701,7 @@
     const info = pkg || {};
     card.appendChild(el("h3", null, sample ? "Package (sample)" : "Package (local)"));
     card.appendChild(el("p", "note",
-      "One self-contained Enterprise package. Nothing expires, no licence key is enforced and no Tico server is needed for any feature. Every 1.x update is included."));
+      "One self-contained Enterprise package. Nothing expires and every 1.x update is included. Offline machine-bound licence: the console verifies a signed licence file on this machine and serves only the licence page until one is valid. No Tico server is needed for any feature and nothing is sent anywhere."));
     const kv = el("div", "kv tight");
     kvRows(kv, [
       ["Package", [info.label || "Enterprise package — self-contained"]],

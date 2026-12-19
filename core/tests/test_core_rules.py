@@ -384,6 +384,10 @@ def test_self_contained_package_copy_states_nothing_expires():
     assert "Offline machine-bound licence" in sample
     assert "Offline machine-bound licence" in local
     assert "no licence gate" not in sample and "no licence gate" not in local
+    app_js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "no licence key is enforced" not in app_js
+    assert "Offline machine-bound licence" in app_js
+    assert "No Tico server is needed" in app_js
     # Record authentication is unchanged: HMAC-SHA256 stays in recordauth.py.
     recordauth = (PACKAGE / "recordauth.py").read_text(encoding="utf-8")
     assert "HMAC-SHA256" in recordauth and "hmac.new" in recordauth
