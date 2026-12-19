@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import copy
 
-from . import product, sample_data
+from . import product, recordauth, sample_data
 from .assess import assess
 
 DEFAULT_MODEL_ID = "kestrel-4-35b-a3b"
@@ -289,6 +289,7 @@ def check_record(model_id: str | None, machine: dict | None = None,
     record["verified"] = True
     record["install_allowed"] = fit["verdict"] != "wont_fit"
     record["refusal_reason"] = None if record["install_allowed"] else f"Refused: {fit['detail']} on this machine."
+    record["authentication"] = recordauth.sample_authentication("check")
     return record
 
 
@@ -502,6 +503,7 @@ def deployment_record(model_id: str | None, need: str | None,
         "accepted_by": base["accepted_by"],
         "support_days": base["support_days"],
         "next_check": base["next_check"],
+        "authentication": recordauth.sample_authentication("deployment"),
     }
 
 

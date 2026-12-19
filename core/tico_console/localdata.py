@@ -9,6 +9,9 @@ The data directory (default ``console/data``, override with ``--data-dir`` or
       catalogue.json     model catalogue: id, name, licence, file, fit specs
       pins.json          expected-hash pins: {"pins": {"<model id>": {"sha256": "<hex>", "size_bytes": <int>}}}
       feed.json          optional feed: {"items": [...], "next_check": "..."}
+      record-key.txt     optional owner-held key for keyed authentication (HMAC-SHA256)
+      recheck.json       latest ``--recheck`` report (run time, per-model result)
+      docsearch.json     optional retrieval limits (top_k, bm25_k1, bm25_b, phrase_boost, min_score, ...)
       models/<file>      the model files the catalogue points at
 
 Everything here computes from the actual files on disk: size, streamed
@@ -16,6 +19,9 @@ SHA-256, format sniffing from the file header, and real timestamps. A check
 record is ``verified`` only when the computed SHA-256 matches the pin in
 ``pins.json``; otherwise it is refused plainly. When ``catalogue.json`` is
 absent the console uses the labelled synthetic fixture instead.
+
+Check and deployment records carry keyed authentication (HMAC-SHA256), not a
+public signature: with no key they stay UNAUTHENTICATED and say why.
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ import json
 import os
 from pathlib import Path
 
-from . import catalog, product, runtime, sample_data
+from . import catalog, product, recordauth, runtime, sample_data
 from .assess import assess
 
 DATA_DIR_ENV = "TICO_CONSOLE_DATA_DIR"
@@ -36,6 +42,8 @@ PINS_FILE = "pins.json"
 FEED_FILE = "feed.json"
 BENCHMARK_FILE = "benchmark.json"
 ACCEPTANCE_FILE = "acceptance.json"
+RECHECK_FILE = "recheck.json"
+NO_RECHECK_LABEL = "No re-check recorded — run python -m tico_console --recheck"
 
 LOCAL_NOTICE = (
     "LOCAL DATA — computed from the actual file on disk and the git-ignored "
@@ -548,7 +556,7 @@ def check_record_payload(data_dir: str, model_id: str | None,
         f" — {model['licence_note']}" if model["licence_note"] else ""
     )
 
-    return {
+    record = {
         **_local_fields("check record computed from the file on disk"),
         "id": model["check_record_id"],
         "model_id": model["id"],
@@ -592,6 +600,7 @@ def check_record_payload(data_dir: str, model_id: str | None,
         "install_allowed": install_allowed,
         "refusal_reason": refusal_reason,
     }
+    return recordauth.apply_authentication(record, data_dir, "check")
 
 
 def _verification_summary(ver: dict) -> dict:
@@ -730,6 +739,84 @@ def install_payload(data_dir: str, model_id: str | None, need: str | None,
     }
 
 
+def _recheck_section(data_dir: str) -> dict:
+    """Latest re-check report from ``<data_dir>/recheck.json`` (never invented)."""
+    path = os.path.join(data_dir, RECHECK_FILE)
+    empty = {
+        "run": False,
+        "ok": None,
+        "status_label": "NOT RUN",
+        "label": NO_RECHECK_LABEL,
+        "run_at": None,
+        "run_at_label": None,
+        "pinned": 0,
+        "checked": 0,
+        "matched": 0,
+        "failed": 0,
+        "failed_ids": [],
+        "report_file": RECHECK_FILE,
+        "results": [],
+        "sample": False,
+    }
+    if not os.path.isfile(path):
+        return empty
+    try:
+        with open(path, encoding="utf-8") as handle:
+            report = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {**empty, "label": f"Could not read console/data/{RECHECK_FILE} — run python -m tico_console --recheck again"}
+    if not isinstance(report, dict) or not isinstance(report.get("results"), list):
+        return empty
+    results = []
+    for raw in report["results"]:
+        if not isinstance(raw, dict):
+            continue
+        results.append({
+            "model_id": raw.get("model_id"),
+            "model_name": raw.get("model_name"),
+            "file": raw.get("file"),
+            "status": raw.get("status"),
+            "ok": bool(raw.get("ok")),
+            "reason": raw.get("reason"),
+            "sha256": raw.get("sha256"),
+            "expected_sha256": raw.get("expected_sha256"),
+            "size_bytes": raw.get("size_bytes"),
+            "pinned_size_bytes": raw.get("pinned_size_bytes"),
+            "checked_at": raw.get("checked_at"),
+            "checked_at_label": raw.get("checked_at_label"),
+        })
+    failed = [entry for entry in results if not entry["ok"]]
+    ok = bool(report.get("ok")) and not failed and bool(results)
+    status_label = "MATCHED" if ok else "CHANGED OR MISSING"
+    total = len(results)
+    matched = total - len(failed)
+    run_label = report.get("run_at_label")
+    if ok:
+        label = f"MATCHED — {matched} of {total} pinned files match · latest re-check {run_label}"
+    else:
+        failed_ids = [str(entry["model_id"]) for entry in failed]
+        label = (
+            f"CHANGED OR MISSING — {len(failed)} of {total} pinned files failed "
+            f"re-check ({', '.join(failed_ids)}) · latest {run_label}"
+        )
+    return {
+        "run": True,
+        "ok": ok,
+        "status_label": status_label,
+        "label": label,
+        "run_at": report.get("run_at"),
+        "run_at_label": run_label,
+        "pinned": total,
+        "checked": report.get("checked", total),
+        "matched": matched,
+        "failed": len(failed),
+        "failed_ids": [entry["model_id"] for entry in failed],
+        "report_file": RECHECK_FILE,
+        "results": results,
+        "sample": False,
+    }
+
+
 def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
                        machine: dict | None, context_tokens=None,
                        file_arg: str | None = None,
@@ -769,6 +856,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
             "need": need_id,
             "context_tokens": context,
             "machine": summary,
+            "recheck": _recheck_section(data_dir),
         }
 
     feed, _feed_error = load_feed(data_dir)
@@ -870,6 +958,8 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
                 "citations": raw_question.get("citations") or [],
                 "citations_ok": bool(raw_question.get("citations_ok")),
                 "cited_markers": raw_question.get("cited_markers") or [],
+                "grounded": bool(raw_question.get("grounded", bool(raw_question.get("cited_markers")))),
+                "no_support": bool(raw_question.get("no_support")),
                 "ttft_ms": raw_question.get("ttft_ms"),
                 "total_ms": total_ms,
                 "completion_tokens": raw_question.get("completion_tokens"),
@@ -902,7 +992,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
             "sample": False,
         }
 
-    return {
+    record = {
         **_local_fields("deployment record built from verified state"),
         "blocked": False,
         "verified": True,
@@ -910,10 +1000,13 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
         "signature": {
             "signed": False,
             "note": (
-                "This record is unsigned. No signing key or certificate exists in "
-                "this build: it is a local report built from the verified file hash, "
-                "the verification time, this machine's probe and any runtime results "
-                "recorded locally."
+                "This record is unsigned in the public-key sense: no signing key or "
+                "certificate exists in this build, so nothing here proves who "
+                "produced it to a third party. It is a local report built from the "
+                "verified file hash, the verification time, this machine's probe and "
+                "any runtime results recorded locally. It carries keyed authentication "
+                "(HMAC-SHA256) instead — not a public signature; anyone holding the "
+                "record key can produce a valid tag."
             ),
         },
         "record_id": record_id,
@@ -952,6 +1045,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
             f"{ver['checks_passed']} of {ver['checks_total']} checks passed · "
             f"verified {ver['checked_at_label']}"
         ),
+        "recheck": _recheck_section(data_dir),
         "rollback": "Not created — nothing on this machine was changed",
         "acceptance": acceptance,
         "plan": copy.deepcopy(LOCAL_PLAN),
@@ -967,6 +1061,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
         "support_days": None,
         "next_check": next_check,
     }
+    return recordauth.apply_authentication(record, data_dir, "deployment")
 
 
 def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,

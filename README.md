@@ -9,8 +9,8 @@ choose to distribute.
 
 | Folder | Licence | Contents | Distributed publicly? |
 |---|---|---|---|
-| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: live machine probe + readiness, and the eleven-screen console (v0.4: real local file verification against `console/data`, loopback-only runtime configuration with chat, document search, speed measurement and the three-question acceptance test; labelled synthetic fixture fallback), tests | Yes |
-| [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional feed, optional `runtime.json` and documents folder. **Git-ignored — never committed.** | No |
+| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: live machine probe + readiness, and the eleven-screen console (v0.5: real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test; labelled synthetic fixture fallback), tests | Yes |
+| [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional feed, optional `runtime.json`, optional `record-key.txt`, optional `docsearch.json`, re-check report, results and documents folder. **Git-ignored — never committed.** | No |
 | [`pro/`](pro/README.md) | **Proprietary commercial EULA** (`pro/LICENSE-EULA.md`) | Paid modules — verification feed client, scheduler/Ultra features, reports, licence gate, team console. **None built yet.** | No |
 
 ## The rule
@@ -20,7 +20,7 @@ A file is Apache-2.0 only when it carries `SPDX-License-Identifier: Apache-2.0`.
 Nothing in `pro/` may be copied into `core/` or into anything distributed publicly, and `core/`
 must stay runnable on its own.
 
-## Run v0.4 (all eleven screens)
+## Run v0.5 (all eleven screens)
 
 Needs Python 3.10+. No third-party packages, nothing to install.
 
@@ -33,7 +33,33 @@ Opens `http://127.0.0.1:8788/`. The console reads `console/data/` when it holds 
 (`catalogue.json`); otherwise it falls back to the synthetic fixture in
 `core/tico_console/sample_data.py` and labels every screen as a synthetic fixture.
 
-Tests: `cd core` then `python -m pytest -q` (200 pass).
+Two extra commands (same folder):
+
+```
+python -m tico_console --recheck                 # re-verify every pinned model file; writes data/recheck.json
+python -m tico_console --verify-record FILE.json # recompute a record's HMAC-SHA256 tag
+```
+
+Tests: `cd core` then `python -m pytest -q` (238 pass).
+
+**Keyed authentication, not a public signature.** The standard library cannot make public
+signatures, so check records and deployment records carry keyed authentication (HMAC-SHA256) over
+their canonical JSON when an owner-held key is configured — environment `TICO_CONSOLE_RECORD_KEY`
+or the git-ignored `console/data/record-key.txt`. The key is never printed or written into a record.
+With no key, records stay marked **UNAUTHENTICATED** and say why; anyone holding the key can produce
+a valid tag, so a matching tag does not prove who created the record.
+
+**Re-check on demand.** `--recheck` re-verifies size and SHA-256 of every model file listed in
+`pins.json`, reports each as `match`, `changed` or `missing` (never skips), writes a timestamped
+report to `console/data/recheck.json`, prints a summary (exit 0 all match, 1 failures, 2 no pins)
+and the deployment record shows the latest re-check. There is no scheduling daemon.
+
+**Retrieval.** Document search ranks chunks with BM25 plus a phrase boost for adjacent query words;
+limits (`top_k`, `bm25_k1`, `bm25_b`, `phrase_boost`, `min_score`, `chunk_chars`, `max_file_bytes`,
+`max_files`) are read from `console/data/docsearch.json` when present. A question whose best chunk
+scores below `min_score` gets **“No supporting passage was found”** and nothing is sent to the
+runtime. An answer citing no retrieved chunk (`[n]`) is marked **UNGROUNDED** on screen, in the
+acceptance record and in the deployment record.
 
 The console makes no external network calls. When a local runtime is configured, the optional
 `console/data/runtime.json` may point only at a loopback address (`127.0.0.1`, `::1`, `localhost`);
@@ -43,6 +69,6 @@ probe; screens 4 (check record), 5 (install verification) and 6 (deployment reco
 from the actual file on disk and the expected-hash pins in `console/data/pins.json`; Home reads
 `console/data/feed.json` or shows an explicit “no feed configured” state; Chat, Document search,
 Speed measurement and the Acceptance test talk only to the configured loopback runtime and write
-results into the deployment record, which stays UNSIGNED. Layout, schemas and how to supply real
-data are in [`core/README.md`](core/README.md). Product and licence design in
+results into the deployment record. Layout, schemas and how to supply real data are in
+[`core/README.md`](core/README.md). Product and licence design in
 `../services/PRODUCT-SUGGESTION.md` §5.

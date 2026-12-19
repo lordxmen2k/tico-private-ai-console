@@ -365,3 +365,20 @@ a.step:hover{background:rgba(34,211,238,.06);color:var(--text)}
 .topright .chip{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
 .topright .chip>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .topright .dot{flex:none}
+
+/* ---------- v0.5: keyed authentication, re-check, retrieval enforcement ---------- */
+.auth-block{border:1px solid var(--line);background:var(--panel-2);border-radius:10px;padding:9px 11px;margin-top:12px;display:flex;flex-direction:column;gap:5px}
+.auth-block .auth-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.auth-block .auth-head b{font-size:12px}
+.auth-block .auth-label{font-size:11.5px;color:var(--muted);line-height:1.4;overflow-wrap:anywhere}
+.auth-block .auth-tag{font-size:10.5px;overflow-wrap:anywhere;word-break:break-all}
+.auth-actions{display:flex;gap:8px;align-items:center;margin-top:2px}
+.auth-result{font-size:11px;line-height:1.4;overflow-wrap:anywhere;min-height:14px}
+.auth-result.ok-text{color:var(--ok)}
+.auth-result.bad-text{color:var(--bad)}
+.auth-result.warn-text{color:var(--warn)}
+.note-box.warn-note{border-color:rgba(251,191,36,.5);background:var(--warn-soft);color:#fde68a}
+.note-box.warn-note b{color:var(--warn)}
+.accept-block.warn{border-color:rgba(251,191,36,.4);background:var(--warn-soft)}
+.ungrounded{color:var(--warn) !important;font-weight:600}
+.recheck-fail{display:block;color:var(--warn);font-size:11px;margin-top:2px;overflow-wrap:anywhere}

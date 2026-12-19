@@ -37,6 +37,7 @@ GET  /api/benchmark        last measured result for ?model=
 POST /api/benchmark        run the local 3-run speed measurement
 GET  /api/acceptance       acceptance-test readiness + last recorded result
 POST /api/acceptance       run the three-question acceptance test
+POST /api/verify-record    recompute a record's keyed authentication tag (HMAC-SHA256)
 """
 
 from __future__ import annotations
@@ -47,7 +48,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (
-    __version__, catalog, localdata, product, runtime, runtime_jobs, sample_data,
+    __version__, catalog, localdata, product, recordauth, runtime, runtime_jobs,
+    sample_data,
 )
 from .assess import assess
 from .probe import collect_machine
@@ -424,6 +426,8 @@ def create_server(
 
         def _post_ask(self, body: dict) -> None:
             prepared = runtime_jobs.ask_prepare(data_root, body)
+            if prepared.get("no_support"):
+                return self._json(200, runtime_jobs.no_support_payload(prepared))
             cfg = prepared["cfg"]
             meta = prepared["meta"]
             self._start_ndjson()
@@ -437,6 +441,8 @@ def create_server(
                     "index_folder": meta["index_folder"],
                     "index_chunks": meta["index_chunks"],
                     "no_matches": meta["no_matches"],
+                    "best_score": meta.get("best_score"),
+                    "min_score": meta.get("min_score"),
                 })
 
                 def on_delta(piece: str) -> None:
@@ -448,10 +454,21 @@ def create_server(
                     timeout_s=cfg["timeout_s"], on_delta=on_delta,
                 )
                 fields = runtime_jobs.rate_fields(result)
+                answer = result["answer"]
+                citations = meta["citations"]
+                cited_markers = [
+                    citation["marker"] for citation in citations
+                    if f"[{citation['marker']}]" in answer
+                ]
+                grounded = bool(citations) and bool(cited_markers)
                 self._write_chunk({
                     "type": "done",
                     **fields,
-                    "answer_chars": len(result["answer"]),
+                    "answer_chars": len(answer),
+                    "grounded": grounded,
+                    "cited_markers": cited_markers,
+                    "best_score": meta.get("best_score"),
+                    "min_score": meta.get("min_score"),
                 })
                 self._end_chunks()
             except runtime.RuntimeCallError as error:
@@ -481,13 +498,22 @@ def create_server(
                 })
             routes = {
                 "/api/chat", "/api/documents/index", "/api/documents/ask",
-                "/api/benchmark", "/api/acceptance",
+                "/api/benchmark", "/api/acceptance", "/api/verify-record",
             }
             if path not in routes:
                 return self._json(404, {"error": "not_found"})
             if not local:
                 return self._json(409, _fixture_runtime_payload())
             try:
+                if path == "/api/verify-record":
+                    if "record" in body and not isinstance(body.get("record"), dict):
+                        return self._json(400, {
+                            "ok": False,
+                            "error_code": "bad_request",
+                            "error": "The 'record' field must be a JSON object.",
+                        })
+                    record = body.get("record") if isinstance(body.get("record"), dict) else body
+                    return self._json(200, recordauth.verify_record(record, data_root))
                 if path == "/api/chat":
                     return self._post_chat(body)
                 if path == "/api/documents/index":

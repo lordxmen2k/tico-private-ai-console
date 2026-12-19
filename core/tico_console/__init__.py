@@ -2,16 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tico Private AI Console — local verification and deployment console.
 
-v0.4 works against a git-ignored local data directory (``console/data``):
+v0.5 works against a git-ignored local data directory (``console/data``):
 catalogue, expected-hash pins, model files and an optional feed file. Check
 records, install verification and the deployment record are computed from the
-actual file on disk. When an operator also creates ``runtime.json`` pointing at
-a loopback runtime (127.0.0.1, ::1 or localhost only), chat, document search,
-speed measurement and the three-question acceptance test work locally and write
-their results into the deployment record; otherwise every affected screen says
-"No runtime configured". When no local data directory is configured, the
-screens fall back to the synthetic fixture in ``sample_data.py`` and say so on
-every screen. See README.md in this folder.
+actual file on disk. Records carry keyed authentication (HMAC-SHA256), not a
+public signature: with a record key (environment ``TICO_CONSOLE_RECORD_KEY`` or
+``console/data/record-key.txt``) the record carries a tag over its canonical
+content, otherwise it stays UNAUTHENTICATED and says why. ``python -m tico_console
+--recheck`` re-verifies every pinned model file and writes ``recheck.json``;
+``--verify-record FILE`` recomputes a record's tag. When an operator also creates
+``runtime.json`` pointing at a loopback runtime (127.0.0.1, ::1 or localhost
+only), chat, BM25 + phrase-boost document search (limits in
+``console/data/docsearch.json``), speed measurement and the three-question
+acceptance test work locally and write their results into the deployment record;
+otherwise every affected screen says "No runtime configured". When no local data
+directory is configured, the screens fall back to the synthetic fixture in
+``sample_data.py`` and say so on every screen. See README.md in this folder.
 """
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

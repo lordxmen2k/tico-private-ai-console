@@ -316,6 +316,7 @@ def documents_status(data_dir: str, model_id: str | None, file_arg: str | None =
         "loopback_only": True,
         "has_index": bool(index and index.get("chunks")),
         "index": summary,
+        "search_config": docsearch.config_public(docsearch.load_search_config(data_dir)),
         "ask_allowed": False,
         "ask_refusal": None,
     }
@@ -356,6 +357,7 @@ def documents_index(data_dir: str, body: dict) -> dict:
         "indexed_at": built["indexed_at"],
         "indexed_at_label": built["indexed_at_label"],
         "index": docsearch.index_summary(docsearch.load_index(data_dir)),
+        "search_config": docsearch.config_public(docsearch.load_search_config(data_dir)),
     }
 
 
@@ -375,10 +377,33 @@ def ask_prepare(data_dir: str, body: dict) -> dict:
     index = docsearch.load_index(data_dir)
     if not index or not index.get("chunks"):
         raise JobRefusal("no_index", "No folder indexed yet — index a folder of text files first.")
-    found = docsearch.search(index, question)
+    config = docsearch.load_search_config(data_dir)
+    found = docsearch.search(index, question, config=config)
     if not found["ok"]:
         raise JobRefusal("bad_request", found["error"])
     hits = found["hits"]
+    if found.get("no_support"):
+        meta = {
+            "record": _record(model, ver, cfg),
+            "host_label": cfg["host_label"],
+            "runtime_model": cfg["model"],
+            "question": question,
+            "citations": [],
+            "index_folder": index.get("folder_label") or index.get("folder"),
+            "index_chunks": len(index.get("chunks") or []),
+            "no_matches": True,
+            "best_score": found.get("best_score"),
+            "min_score": found.get("min_score"),
+        }
+        return {
+            "no_support": True,
+            "cfg": cfg,
+            "messages": None,
+            "meta": meta,
+            "hits": 0,
+            "best_score": found.get("best_score"),
+            "min_score": found.get("min_score"),
+        }
     messages = docsearch.build_rag_messages(question, hits)
     citations = docsearch.citations_from_hits(hits)
     meta = {
@@ -390,8 +415,35 @@ def ask_prepare(data_dir: str, body: dict) -> dict:
         "index_folder": index.get("folder_label") or index.get("folder"),
         "index_chunks": len(index.get("chunks") or []),
         "no_matches": not hits,
+        "best_score": found.get("best_score"),
+        "min_score": found.get("min_score"),
     }
     return {"cfg": cfg, "messages": messages, "meta": meta, "hits": len(hits)}
+
+
+def no_support_payload(prepared: dict) -> dict:
+    """Response when the best chunk is below the threshold: no answer is attempted."""
+    meta = prepared["meta"]
+    best = meta.get("best_score")
+    threshold = meta.get("min_score")
+    return {
+        "ok": False,
+        "error_code": "no_support",
+        "no_support": True,
+        "error": (
+            "No supporting passage was found in the indexed documents for this "
+            f"question — the best chunk score ({best}) is below the minimum "
+            f"({threshold}). Nothing was sent to the runtime."
+        ),
+        "question": meta["question"],
+        "best_score": best,
+        "min_score": threshold,
+        "citations": [],
+        "index_folder": meta["index_folder"],
+        "index_chunks": meta["index_chunks"],
+        "record": meta["record"],
+        **_local_base(),
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -600,6 +652,7 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
     if not index or not index.get("chunks"):
         raise JobRefusal("no_index", "No folder indexed yet — index a folder in Document search first.")
 
+    config = docsearch.load_search_config(data_dir)
     _now, iso, stamp_label = localdata._stamp()
     records: list[dict] = []
     for number, question in enumerate(questions, 1):
@@ -610,6 +663,10 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
             "citations": [],
             "citations_ok": False,
             "cited_markers": [],
+            "grounded": False,
+            "no_support": False,
+            "best_score": None,
+            "min_score": None,
             "ttft_ms": None,
             "total_ms": None,
             "prompt_tokens": None,
@@ -622,10 +679,29 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
             "answered_at": None,
             "answered_at_label": None,
         }
-        found = docsearch.search(index, question)
+        found = docsearch.search(index, question, config=config)
         hits = found["hits"] if found.get("ok") else []
         entry["citations"] = docsearch.citations_from_hits(hits)
         entry["citations_ok"] = bool(hits)
+        entry["best_score"] = found.get("best_score")
+        entry["min_score"] = found.get("min_score")
+        if not found.get("ok") or found.get("no_support"):
+            entry["no_support"] = True
+            if not found.get("ok"):
+                entry["error"] = (
+                    f"{found.get('error') or 'No searchable words in the question'} — "
+                    "nothing was sent to the runtime."
+                )
+            else:
+                entry["error"] = (
+                    "No supporting passage was found — the best chunk score "
+                    f"({found.get('best_score')}) is below the minimum "
+                    f"({found.get('min_score')}). Nothing was sent to the runtime."
+                )
+            entry["answered_at"] = iso
+            entry["answered_at_label"] = stamp_label
+            records.append(entry)
+            continue
         messages = docsearch.build_rag_messages(question, hits)
         try:
             result = runtime.complete(
@@ -644,6 +720,7 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
         entry.update({
             "answer": answer,
             "cited_markers": markers,
+            "grounded": bool(entry["citations"]) and bool(markers),
             **rates,
             "answered_at": iso,
             "answered_at_label": stamp_label,
@@ -683,9 +760,13 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
             "Three-question acceptance test from the statement of work. Answers were "
             "generated by the configured loopback runtime from the indexed chunks; "
             "timings and cited sources are recorded as they occurred and all three "
-            "results are kept. The reviewer decision is recorded as 'not recorded' — "
+            "results are kept. An answer citing no retrieved chunk is marked "
+            "UNGROUNDED; a question whose best chunk scores below the retrieval "
+            "minimum is recorded as no supporting passage found and nothing is sent "
+            "to the runtime. The reviewer decision is recorded as 'not recorded' — "
             "the console does not judge correctness. Saved to console/data/acceptance.json "
-            "and shown in the deployment record, which stays UNSIGNED."
+            "and shown in the deployment record; the record is keyed-authenticated "
+            "(HMAC-SHA256) when a record key is configured, never publicly signed."
         ),
     }
     _save_result(data_dir, ACCEPTANCE_FILE, model_id, payload)

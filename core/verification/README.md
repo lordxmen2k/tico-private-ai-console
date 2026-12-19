@@ -25,6 +25,27 @@ loopback stub runtime** — the console's own test stand-in (`tests/fake_runtime
 - Each of the five images now carries a visible banner along the bottom:
   `STUB RUNTIME — synthetic timings; NOT this machine's measured performance`.
 
+## Stub-runtime disclosure (v05-05 and v05-06)
+
+**Captures `v05-05-documents-ungrounded.png` and `v05-06-acceptance-ungrounded-no-support.png`
+were taken against the same loopback stub runtime** (`tests/fake_runtime.py`, configured as
+`local-runtime-demo` in a temporary `runtime.json`). The stub answered with a fixed marker-less
+text and its synthetic usage report, so every timing and tokens/sec figure in those two images is
+**synthetic** — not this machine's measured performance. Both carry the amber banner
+`STUB RUNTIME — synthetic timings; NOT this machine's measured performance`.
+
+`v05-04-documents-no-support.png` was taken with the stub configured as the runtime, but the stub
+was **never called** (0 requests): the no-support gate stops the question before any runtime call.
+It carries the amber banner `STUB RUNTIME configured but never called (0 requests) — nothing was
+sent to the runtime`.
+
+`v05-01`, `v05-02`, `v05-03` and `v05-07` used no runtime at all (the runtime chip reads
+"No runtime configured" where the header shows it); the deployment captures show `Not measured`
+and `NOT RUN` acceptance, and the re-check state comes from the real `recheck.run_recheck` run on
+the temporary copy. The temporary record key for `v05-02`/`v05-03` was a synthetic demo string
+written only into the temporary `data/record-key.txt` and deleted with the temp directory; no key
+value is shown in any capture.
+
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 
 The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic
@@ -57,9 +78,18 @@ host's real read-only machine probe (shown with generic hardware labels).
 | `v04-08-acceptance.png` | Acceptance screen after 3 questions against the **stub runtime**: per-question answer, citations, synthetic timings, reviewer decision "not recorded"; **banner: stub runtime, synthetic timings**. | Correctness of answers or real timing; no reviewer decision was made. |
 | `v04-09-deployment-record.png` | Un-signed deployment record showing the stub-runtime measured label, indexed data line and recorded acceptance test; **banner: stub runtime, synthetic timings**. | That the record is signed or that the performance figures are real. |
 | `v04-10-non-loopback-refused.png` | Chat screen with `runtime.json` pointing at a non-loopback host (`192.168.1.10`): refused before any connection with `No runtime configured — Refused: …`; Send disabled. | That any host was contacted (none was). |
+| `v05-01-check-record-unauthenticated.png` | Check record with no record key configured: `Record authentication` panel shows `UNAUTHENTICATED`, the reason (set `TICO_CONSOLE_RECORD_KEY` or create the git-ignored `console/data/record-key.txt`), the "keyed authentication (HMAC-SHA256), not a public signature; anyone holding the key can produce a valid tag" note, and Verify tag / Save JSON buttons. | That any key exists or that the tag is a public signature. |
+| `v05-02-check-record-authenticated-verified.png` | Same check record in a temp copy with a temporary synthetic `record-key.txt`: `AUTHENTICATED` pill, HMAC-SHA256 scheme, tag, key source "console/data/record-key.txt", after clicking **Verify tag** → `✓ Tag match — the record content matches its HMAC-SHA256 tag (file key)`. No key value is displayed. | That the key belongs to the owner, that a hand edit was tested in this image (unit/CLI tests and the exercise do that), or that this is a public signature. |
+| `v05-03-deployment-recheck-authenticated.png` | Deployment record after `recheck.run_recheck` on the temp copy: `Latest re-check — MATCHED — 1 of 1 pinned files match · latest re-check …`; signature note explaining unsigned + keyed HMAC-SHA256; `Record authentication` panel `AUTHENTICATED` with tag and `✓ Tag match` after Verify tag; measured `Not measured`, acceptance `NOT RUN`. | Any measurement, acceptance result, or public signature. |
+| `v05-04-documents-no-support.png` | Document search with retrieval config line `BM25 (k1=1.5, b=0.75) · phrase boost 0.5 · min score 0.15 · top 4 · config defaults`; question "weather forecast tomorrow" → amber `No supporting passage was found. The best chunk score is 0, below the minimum 0.15. Nothing was sent to the runtime — no answer was attempted.`; **banner: stub runtime configured but never called (0 requests)**. | Retrieval quality in general; the stub was configured but the console never contacted it. |
+| `v05-05-documents-ungrounded.png` | Document search answer **from the stub runtime** with a marker-less response: amber `UNGROUNDED — the answer cited no retrieved chunk (no [n] marker in the answer)` notice, citations listed with `sent, not cited`; **banner: stub runtime, synthetic timings**. | Answer correctness, retrieval quality, or real timing (stub answer; synthetic timings). |
+| `v05-06-acceptance-ungrounded-no-support.png` | Acceptance screen after three questions against the **stub runtime**: Q1/Q2 answered marker-less and marked `UNGROUNDED` (amber blocks, "sent, not cited"), Q3 recorded as `NO SUPPORT` — "No supporting passage was found — the best chunk score (0.0) is below the minimum (0.15). Nothing was sent to the runtime."; status INCOMPLETE; **banner: stub runtime, synthetic timings**. | Correctness of answers, real timing, or that a real runtime was used. |
+| `v05-07-deployment-recheck-changed.png` | Deployment screen blocked after the temp copy's model file was altered: `NOT VERIFIED`, refusal with computed vs pinned SHA-256, and `Latest re-check — CHANGED OR MISSING — 1 of 1 pinned files failed re-check (local-demo-7b) · latest …`. | That the real demo model was modified (only a temporary copy was) or that this is a completed deployment record. |
 
 ## Not shown by any capture
 
 - Real runtime behavior, real model answers, real tokens/sec, start-up time, memory use, or
   compatibility with any specific runtime implementation.
-- Signing, licence gating, a live feed, scheduled re-checks or downloads (none are built).
+- A public-key signature (none is possible with the standard library): records carry keyed
+  authentication (HMAC-SHA256) when a record key is configured, and anyone holding the key can
+  produce a valid tag. Licence gating, a live feed, a scheduling daemon or downloads are not built.

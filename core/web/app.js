@@ -302,6 +302,93 @@
     }
   }
 
+  // v0.5 — keyed authentication block (HMAC-SHA256), not a public signature.
+  function renderAuthPanel(parent, data, key) {
+    const auth = data && data.authentication;
+    if (!auth) return null;
+    const box = el("div", "auth-block");
+    const head = el("div", "auth-head");
+    const authenticated = auth.status === "authenticated";
+    head.appendChild(el("b", null, "Record authentication"));
+    head.appendChild(pill(authenticated ? "AUTHENTICATED" : "UNAUTHENTICATED", authenticated ? "ok" : "warn"));
+    box.appendChild(head);
+    box.appendChild(el("div", "auth-label",
+      auth.label || "Keyed authentication (HMAC-SHA256), not a public signature"));
+    if (authenticated) {
+      const kv = el("div", "kv tight");
+      kvRows(kv, [
+        ["Scheme", [auth.scheme || "HMAC-SHA256"]],
+        ["Tag", [el("span", "mono auth-tag", auth.tag || "—")]],
+        ["Key source", [
+          auth.key_source === "environment"
+            ? "environment variable TICO_CONSOLE_RECORD_KEY"
+            : "console/data/record-key.txt (git-ignored)",
+        ]],
+      ]);
+      box.appendChild(kv);
+    } else {
+      box.appendChild(el("div", "small dim",
+        auth.reason || "No authentication tag — this record was never authenticated."));
+    }
+    box.appendChild(el("div", "small dim",
+      auth.note || "Keyed authentication (HMAC-SHA256), not a public signature. Anyone holding the record key can produce a valid tag."));
+
+    const actions = el("div", "auth-actions");
+    const verifyBtn = el("button", "btn sm", "Verify tag");
+    verifyBtn.type = "button";
+    const saveBtn = el("button", "btn sm ghost", "Save JSON");
+    saveBtn.type = "button";
+    const result = el("div", "small auth-result");
+    verifyBtn.addEventListener("click", async () => {
+      verifyBtn.disabled = true;
+      result.className = "small auth-result";
+      result.textContent = "Recomputing the HMAC-SHA256 tag over the canonical record…";
+      try {
+        const payload = await apiPost("/api/verify-record", { record: data });
+        if (payload.status === "match") {
+          result.className = "small auth-result ok-text";
+          result.textContent = "✓ Tag match — the record content matches its HMAC-SHA256 tag (" +
+            (payload.key_source === "environment" ? "environment" : "file") + " key).";
+        } else if (payload.status === "mismatch") {
+          result.className = "small auth-result bad-text";
+          result.textContent = "✕ Tag mismatch — " +
+            (payload.reason || "the record was edited after it was authenticated, or it was authenticated with a different key.");
+        } else {
+          result.className = "small auth-result warn-text";
+          result.textContent = "UNAUTHENTICATED — " + (payload.reason || "no valid tag to verify.");
+        }
+      } catch (error) {
+        result.className = "small auth-result bad-text";
+        result.textContent = "Could not verify — " + error.message;
+      } finally {
+        verifyBtn.disabled = false;
+      }
+    });
+    saveBtn.addEventListener("click", () => {
+      try {
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "tico-" + (key || "record") + "-" + (data.record_id || data.id || "record") + ".json";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        result.className = "small auth-result";
+        result.textContent = "Saved a JSON copy — edit it by hand, then press Verify tag to test tamper detection.";
+      } catch (_err) {
+        result.textContent = "Could not save the JSON copy in this browser.";
+      }
+    });
+    actions.appendChild(verifyBtn);
+    actions.appendChild(saveBtn);
+    box.appendChild(actions);
+    box.appendChild(result);
+    parent.appendChild(box);
+    return box;
+  }
+
   // ------------------------------------------------------------------ //
   // data-source labels (every screen states its source)
   // ------------------------------------------------------------------ //
@@ -369,20 +456,20 @@
     }
 
     if (appMode === "local") {
-      $("sideMode").textContent = "v0.4 · local data (console/data)";
+      $("sideMode").textContent = "v0.5 · local data (console/data)";
       $("planName").textContent = "LOCAL";
       $("planRenew").hidden = true;
       $("planRenew").textContent = "";
       $("planTiny").textContent = "No plan configured";
     } else if (appMode === "fixture") {
-      $("sideMode").textContent = "v0.4 · synthetic fixture (placeholder)";
+      $("sideMode").textContent = "v0.5 · synthetic fixture (placeholder)";
       const plan = needsData && needsData.plan;
       $("planName").textContent = plan ? plan.tier + " · SAMPLE" : "PRO · SAMPLE";
       $("planRenew").hidden = false;
       $("planRenew").textContent = plan ? "Renews " + plan.renews : "Renews 18 Dec 2027";
       $("planTiny").textContent = "Sample licence — demo only";
     } else {
-      $("sideMode").textContent = "v0.4 · reading…";
+      $("sideMode").textContent = "v0.5 · reading…";
       $("planName").textContent = "TICO INTERNET";
       $("planRenew").hidden = true;
       $("planRenew").textContent = "";
@@ -857,6 +944,7 @@
       ]);
     }
     main.appendChild(pins);
+    renderAuthPanel(main, data, "check-record");
 
     side.appendChild(el("h3", null, "What was checked"));
     const checklist = el("ul", "checklist");
@@ -1157,6 +1245,13 @@
       "point at the model file and verify it against its expected-hash pin.";
     doc.appendChild(note);
 
+    if (data.recheck) {
+      const rkv = el("div", "kv tight");
+      rkv.style.marginTop = "10px";
+      kvRows(rkv, [["Latest re-check", [data.recheck.label || "—"]]]);
+      doc.appendChild(rkv);
+    }
+
     planCard.appendChild(el("h3", null, "Your plan (local)"));
     planCard.appendChild(el("p", "note", "No plan is configured in local mode. Nothing is billed and no licence service exists."));
     const planKv = el("div", "kv tight");
@@ -1189,6 +1284,18 @@
     ));
 
     const measured = data.measured || {};
+    const recheck = data.recheck || {};
+    const recheckValue = el("span");
+    recheckValue.appendChild(document.createTextNode(
+      recheck.label || "No re-check recorded — run python -m tico_console --recheck"));
+    if (recheck.run && !recheck.ok && Array.isArray(recheck.results)) {
+      for (const entry of recheck.results) {
+        if (entry.ok) continue;
+        recheckValue.appendChild(el("span", "recheck-fail",
+          (entry.status || "failed").toUpperCase() + " " + (entry.model_id || "") +
+          " — " + (entry.reason || "failed re-check")));
+      }
+    }
     const kv = el("div", "kv tight");
     kvRows(kv, [
       ["Model", [data.model.name + " · " + data.model.quant + " · SHA-256 ", el("span", "mono", data.model.sha256)]],
@@ -1198,6 +1305,7 @@
       ["Start-up", [data.startup]],
       ["Your data", [data.data.label]],
       ["Checks", [data.checks_label]],
+      ["Latest re-check", [recheckValue]],
       ["Licence", [data.model.licence + (data.model.licence_note ? " — " + data.model.licence_note : "")]],
       ["Rollback", [data.rollback]],
     ]);
@@ -1225,13 +1333,17 @@
         const text = el("div", "qtext");
         text.appendChild(el("b", null, (q.n ? q.n + ". " : "") + q.question));
         if (q.error) {
-          text.appendChild(el("span", "a-error", "Failed: " + q.error));
+          text.appendChild(el("span", "a-error", (q.no_support ? "" : "Failed: ") + q.error));
           row.appendChild(text);
-          row.appendChild(pill("✕ failed", "bad"));
+          row.appendChild(pill(q.no_support ? "NO SUPPORT" : "✕ failed", q.no_support ? "warn" : "bad"));
           qa.appendChild(row);
           continue;
         }
         text.appendChild(el("span", null, "↳ " + (q.answer || "")));
+        if (q.grounded === false) {
+          text.appendChild(el("span", "a-error ungrounded",
+            "UNGROUNDED — the answer cited no retrieved chunk (no [n] marker)."));
+        }
         const cites = q.citations || [];
         const markers = q.cited_markers || [];
         if (cites.length) {
@@ -1252,6 +1364,7 @@
           " · reviewer decision: " + (q.reviewer_decision === "not_recorded" ? "not recorded" : fmtMaybe(q.reviewer_decision))
         ));
         row.appendChild(text);
+        if (q.grounded === false) row.appendChild(pill("UNGROUNDED", "warn"));
         row.appendChild(pill(
           q.seconds !== null && q.seconds !== undefined ? "✓ " + q.seconds + " s" : "✓ answered",
           "ok"
@@ -1286,6 +1399,8 @@
     sig.appendChild(sig2);
     doc.appendChild(sig);
 
+    renderAuthPanel(doc, data, "deployment");
+
     // Plan card (local: no subscription configured)
     planCard.appendChild(el("h3", null, "Your plan (local)"));
     const priceNote = el("p", "note", "No plan is configured in local mode. Nothing is billed and no licence service exists.");
@@ -1308,8 +1423,11 @@
     licPill.style.marginTop = "10px";
     planCard.appendChild(licPill);
 
+    const authState = data.authentication && data.authentication.status === "authenticated"
+      ? "keyed authentication on (HMAC-SHA256), not a public signature"
+      : "UNAUTHENTICATED — no record key configured";
     $("deploymentFoot").textContent =
-      "Unsigned local record · " + (data.next_check ? "next check " + data.next_check : "no next check scheduled");
+      "Unsigned local record · " + authState + " · " + (data.next_check ? "next check " + data.next_check : "no next check scheduled");
   }
 
   function renderDeployment(data) {
@@ -1372,6 +1490,8 @@
     sig.appendChild(sig1);
     sig.appendChild(sig2);
     doc.appendChild(sig);
+
+    renderAuthPanel(doc, data, "deployment");
 
     // Plan card
     planCard.appendChild(el("h3", null, "Your plan (sample)"));
@@ -1817,6 +1937,16 @@
       "Index · " + (index.folder || "—") + " · " + (index.indexed_at_label || index.indexed_at || "") +
       " · " + fmtMaybe(index.files) + " files · " + fmtMaybe(index.chunks) + " chunks · " + fmtMaybe(index.chars) + " chars"
     ));
+    if (data && data.search_config) {
+      const cfg = data.search_config;
+      box.appendChild(el("div", "small dim", "Retrieval — " + (cfg.label || "BM25 + phrase boost")));
+      for (const warning of cfg.warnings || []) {
+        box.appendChild(el("div", "small", "Config warning: " + warning));
+      }
+      if (cfg.config_error) {
+        box.appendChild(el("div", "small", "Config error: " + cfg.config_error));
+      }
+    }
     const indexed = index.indexed || [];
     box.appendChild(el("div", "docs-section-title", "Indexed (" + indexed.length + ")"));
     if (!indexed.length) {
@@ -1873,7 +2003,9 @@
     }
     if (data.ask_allowed) {
       ask.disabled = docsBusy;
-      hint.textContent = "Ready — the question is matched against the indexed chunks; the matching chunks are sent with it and listed below as citations.";
+      const cfg = data.search_config;
+      hint.textContent = "Ready — retrieval: " + (cfg && cfg.label ? cfg.label : "BM25 + phrase boost") +
+        " · chunks below the minimum score are refused as no supporting passage (nothing is sent to the runtime) · answers that cite no chunk are marked UNGROUNDED.";
     } else {
       ask.disabled = true;
       hint.textContent = "Not ready — " + (data.ask_refusal || "the runtime, model or index is not ready.");
@@ -2026,31 +2158,59 @@
       });
       if (!result.ok) {
         const payload = result.payload || {};
-        const message = payload.error || payload.refusal || result.error || (metaInfo && metaInfo.streamError) || ("server answered " + result.status);
-        clear(answerBox);
-        const box = el("div", "note-box bad-note");
-        box.appendChild(el("b", null, "No answer —"));
-        box.appendChild(document.createTextNode(" " + message + " (no retry was made)."));
-        answerBox.appendChild(box);
-        clear(citesBox);
-        $("docsAskHint").textContent = "Failed — " + message + " (no retry was made).";
+        if (payload.error_code === "no_support" || payload.no_support) {
+          clear(answerBox);
+          const box = el("div", "note-box warn-note");
+          box.appendChild(el("b", null, "No supporting passage was found."));
+          box.appendChild(document.createTextNode(
+            " The best chunk score is " + fmtMaybe(payload.best_score) + ", below the minimum " +
+            fmtMaybe(payload.min_score) + ". Nothing was sent to the runtime — no answer was attempted."));
+          answerBox.appendChild(box);
+          renderCitations(citesBox, [], [], null);
+          $("docsAskHint").textContent = "Not answered — no supporting passage was found (best score " +
+            fmtMaybe(payload.best_score) + " < minimum " + fmtMaybe(payload.min_score) +
+            ") · nothing was sent to the runtime.";
+        } else {
+          const message = payload.error || payload.refusal || result.error || (metaInfo && metaInfo.streamError) || ("server answered " + result.status);
+          clear(answerBox);
+          const box = el("div", "note-box bad-note");
+          box.appendChild(el("b", null, "No answer —"));
+          box.appendChild(document.createTextNode(" " + message + " (no retry was made)."));
+          answerBox.appendChild(box);
+          clear(citesBox);
+          $("docsAskHint").textContent = "Failed — " + message + " (no retry was made).";
+        }
       } else {
         clear(answerBox);
         answerBox.textContent = answerText || "(empty answer)";
         const cites = (metaInfo && metaInfo.citations) || [];
         const done = (metaInfo && metaInfo.done) || {};
-        const markers = cites
-          .filter((cite) => answerText.indexOf("[" + cite.marker + "]") >= 0)
-          .map((cite) => cite.marker);
+        const markers = Array.isArray(done.cited_markers)
+          ? done.cited_markers
+          : cites
+            .filter((cite) => answerText.indexOf("[" + cite.marker + "]") >= 0)
+            .map((cite) => cite.marker);
+        const ungrounded = done.grounded === false;
+        if (ungrounded) {
+          const notice = el("div", "note-box warn-note");
+          notice.appendChild(el("b", null, "UNGROUNDED —"));
+          notice.appendChild(document.createTextNode(
+            " the answer cited no retrieved chunk (no [n] marker in the answer). Treat it as unsupported by the indexed documents."));
+          answerBox.appendChild(document.createTextNode("\n"));
+          answerBox.appendChild(notice);
+        }
         renderCitations(citesBox, cites, markers, done);
         const noMatches = Boolean(metaInfo && metaInfo.no_matches);
-        const citeNote = noMatches
-          ? "No indexed chunk matched this question."
-          : cites.length + " chunk" + (cites.length === 1 ? "" : "s") + " sent from " +
-            (metaInfo && metaInfo.index_folder ? metaInfo.index_folder : "the index") +
-            " (" + fmtMaybe(metaInfo && metaInfo.index_chunks) + " chunks indexed) · " +
-            markers.length + " cited in the answer";
-        $("docsAskHint").textContent = "Answered in " + fmtMaybe(done.total_ms) + " ms · " + citeNote + " · no retry was made.";
+        const citeNote = ungrounded
+          ? "UNGROUNDED — the answer cited no retrieved chunk"
+          : noMatches
+            ? "No indexed chunk matched this question."
+            : cites.length + " chunk" + (cites.length === 1 ? "" : "s") + " sent from " +
+              (metaInfo && metaInfo.index_folder ? metaInfo.index_folder : "the index") +
+              " (" + fmtMaybe(metaInfo && metaInfo.index_chunks) + " chunks indexed) · " +
+              markers.length + " cited in the answer";
+        $("docsAskHint").textContent = "Answered in " + fmtMaybe(done.total_ms) + " ms · " + citeNote +
+          " · best score " + fmtMaybe(done.best_score) + " (min " + fmtMaybe(done.min_score) + ") · no retry was made.";
       }
     } catch (error) {
       clear(answerBox);
@@ -2262,7 +2422,10 @@
     note.appendChild(el("b", null, "The console does not judge the answers."));
     note.appendChild(document.createTextNode(
       " Each question is asked once; answers, cited chunks and timings are recorded as they occurred. " +
-      "The reviewer decision is recorded as \"not recorded\" and the deployment record stays UNSIGNED."
+      "An answer citing no retrieved chunk is marked UNGROUNDED; a question whose best chunk scores below " +
+      "the retrieval minimum is recorded as no supporting passage found and nothing is sent to the runtime. " +
+      "The reviewer decision is recorded as \"not recorded\". The deployment record is unsigned in the public-key " +
+      "sense and carries keyed authentication (HMAC-SHA256) when a record key is configured — not a public signature."
     ));
     side.appendChild(note);
     if (data.result) {
@@ -2284,7 +2447,7 @@
       ]);
       side.appendChild(kv);
       const foot = el("div", "note-box");
-      foot.textContent = "Saved to console/data/acceptance.json and written into the deployment record. The record remains UNSIGNED.";
+      foot.textContent = "Saved to console/data/acceptance.json and written into the deployment record. The record is unsigned; with a record key it carries keyed authentication (HMAC-SHA256).";
       side.appendChild(foot);
     }
   }
@@ -2302,19 +2465,27 @@
       (result.status_label || "—") + (result.run_at_label ? " · " + result.run_at_label : "")
     ));
     for (const q of result.questions) {
-      const block = el("div", "accept-block" + (q.error ? " bad" : ""));
+      const ungrounded = !q.error && q.grounded === false;
+      const block = el("div", "accept-block" + (q.error ? " bad" : (ungrounded ? " warn" : "")));
       const top = el("div", "bench-top");
       top.appendChild(el("span", "a-q", "Question " + fmtMaybe(q.n)));
       top.appendChild(pill(
-        q.error ? "✕ FAILED" : "✓ " + (q.seconds !== null && q.seconds !== undefined ? q.seconds + " s" : "answered"),
-        q.error ? "bad" : "ok"
+        q.error
+          ? (q.no_support ? "NO SUPPORT" : "✕ FAILED")
+          : (ungrounded ? "UNGROUNDED" : "✓ " + (q.seconds !== null && q.seconds !== undefined ? q.seconds + " s" : "answered")),
+        q.error ? (q.no_support ? "warn" : "bad") : (ungrounded ? "warn" : "ok")
       ));
       block.appendChild(top);
       block.appendChild(el("div", "a-q", q.question || ""));
       if (q.error) {
-        block.appendChild(el("div", "a-error", "Recorded error: " + q.error + " — not retried."));
+        block.appendChild(el("div", "a-error",
+          q.no_support ? q.error : "Recorded error: " + q.error + " — not retried."));
       } else {
         block.appendChild(el("div", "a-text", q.answer || "(empty answer)"));
+        if (ungrounded) {
+          block.appendChild(el("div", "a-error ungrounded",
+            "UNGROUNDED — the answer cited no retrieved chunk (no [n] marker in the answer). Recorded as ungrounded."));
+        }
         const cites = q.citations || [];
         const markers = q.cited_markers || [];
         if (cites.length) {
@@ -2351,7 +2522,7 @@
     if (data.mode) appMode = data.mode;
     updateRuntimeChip(data);
     setBanner("acceptance", data,
-      "three questions answered by the configured loopback runtime from the indexed chunks; results are saved to console/data/acceptance.json and written into the deployment record, which stays UNSIGNED.");
+      "three questions answered by the configured loopback runtime from the indexed chunks; answers citing no retrieved chunk are marked UNGROUNDED and questions with no supporting passage are not sent; results are saved to console/data/acceptance.json and written into the deployment record.");
     const note = $("acceptRuntimeNote");
     if (!data.configured || data.mode === "fixture") {
       note.hidden = false;
@@ -2386,7 +2557,7 @@
     $("acceptFoot").textContent = data.result
       ? (data.result.status_label || "RECORDED") +
         (data.result.run_at_label ? " — run at " + data.result.run_at_label : "") +
-        " · written into the deployment record (UNSIGNED)"
+        " · written into the deployment record (unsigned; keyed authentication when a record key is set)"
       : "NOT RUN — no acceptance test has been run for this model.";
     updateChrome(currentRoute);
   }
@@ -2421,7 +2592,7 @@
         : "Recorded incomplete — " + failed + " question(s) failed; no retry was made.";
       $("acceptFoot").textContent = (data.status_label || "RECORDED") +
         (data.run_at_label ? " — run at " + data.run_at_label : "") +
-        " · written into the deployment record (UNSIGNED)";
+        " · written into the deployment record (unsigned; keyed authentication when a record key is set)";
       try {
         const fresh = await api("/api/acceptance?" + runtimeParams().toString());
         acceptStatus = fresh;

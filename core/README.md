@@ -1,45 +1,60 @@
-# Tico Private AI Console — core (v0.4: local verification + loopback runtime screens)
+# Tico Private AI Console — core (v0.5: keyed authentication, re-check, BM25 retrieval)
 
 A Tico Internet LLC product · ticointernet.com
 
 **Licence: Apache-2.0** (`LICENSE`). This is the open-source core folder; proprietary paid modules
 live in `../pro/` (commercial EULA) and are never part of this tree.
 
-v0.4 builds on v0.3's git-ignored local data directory (`console/data`). The check record, install
+v0.5 builds on the git-ignored local data directory (`console/data`). The check record, install
 verification and deployment record are computed from the **actual file on disk** — real size,
 streamed SHA-256, header format detection, real timestamps and the licence field from the local
 catalogue. A file is verified only when its computed hash matches the expected-hash pin. Nothing
-is downloaded. On top of that, v0.4 wires four local-runtime screens: **Chat**, **Document
-search**, **Speed measurement** and the **three-question Acceptance test**. They talk only to a
-runtime the user has already started and configured in the optional `console/data/runtime.json`,
-and only when that runtime is on a loopback address (`127.0.0.1`, `::1`, `localhost`). Without
-`runtime.json`, every runtime screen says “No runtime configured” and invents nothing. Results
-(chat answers, the index, benchmark runs and the acceptance test) are written into the deployment
-record, which stays **UNSIGNED**. When no local data directory is configured, every screen falls
-back to the synthetic fixture in `sample_data.py` and is labelled a synthetic fixture.
+is downloaded. v0.5 adds three things:
+
+1. **Keyed authentication (HMAC-SHA256), not a public signature.** Check and deployment records
+   carry an `authentication` block. With a record key (environment `TICO_CONSOLE_RECORD_KEY` or the
+   git-ignored `console/data/record-key.txt`) the block holds an HMAC-SHA256 tag over the record's
+   canonical JSON; a verify path (`POST /api/verify-record`, the **Verify tag** button, or
+   `--verify-record FILE`) recomputes it and reports `match` / `mismatch`. A hand-edited record is
+   detected. With no key, records stay **UNAUTHENTICATED** and say why. The key is never printed or
+   written into a record, log or capture. **Anyone holding the key can produce a valid tag** — this
+   proves possession of the key, not identity. The standard library cannot make public signatures.
+2. **On-demand re-check.** `python -m tico_console --recheck` re-verifies size and SHA-256 of every
+   model file listed in `pins.json`; changed and missing files are reported as such (never
+   skipped); a timestamped report with per-model results is written to `console/data/recheck.json`
+   and the latest re-check is shown in the deployment record. No scheduling daemon.
+3. **Better retrieval.** Document search ranks chunks with **BM25 + phrase boost**, reads its
+   limits from `console/data/docsearch.json` when present, and enforces citations: an answer citing
+   no retrieved chunk is marked **UNGROUNDED**, and when the best chunk scores below `min_score` the
+   screen says **No supporting passage was found** and nothing is sent to the runtime.
+
+v0.4's four local-runtime screens remain: **Chat**, **Document search**, **Speed measurement** and
+the **three-question Acceptance test**. They talk only to a runtime the user has already started
+and configured in the optional `console/data/runtime.json`, and only when that runtime is on a
+loopback address (`127.0.0.1`, `::1`, `localhost`). Without `runtime.json`, every runtime screen
+says “No runtime configured” and invents nothing. Results (chat answers, the index, benchmark runs
+and the acceptance test) are written into the deployment record. The record is **unsigned in the
+public-key sense** (no signing key or certificate exists) and carries keyed authentication when a
+record key is set. When no local data directory is configured, every screen falls back to the
+synthetic fixture in `sample_data.py` and is labelled a synthetic fixture.
 
 ## Status
 
-- **Built and tested (v0.4):** 200 tests. v0.3 screens unchanged: live read-only machine probe +
-  readiness (step 1); What you need (2); Choose a model with fit for this machine (3); Check record
-  computed from the actual file on disk (4); Install & wire — verifies the file you point at,
-  refuses on any mismatch, downloads nothing (5); Deployment record built from real verified state
-  and marked unsigned (6); Home feed from the local feed file or an explicit “no feed configured”
-  state (7). v0.4 adds: runtime configuration + status chip (loopback-only); Chat with streamed
-  answers tied to the verified model record (8); Document search — local folder indexing with an
-  explicit indexed/skipped list, chunk citations and retrieval-grounded answers (9); Speed
-  measurement — fixed benchmark, real timings, tokens/s only from the runtime's usage report (10);
-  Acceptance test — three questions, answers + citations + timings recorded into the deployment
-  record (11). Every screen states its data source.
-- **Not built:** starting or stopping the runtime (you start it; the console only talks to it),
-  model download, fine-tuning (hand-off only), signing of the deployment record, licence /
-  entitlement gate, scheduled re-checks, a feed service, capacity scheduler. The fixture mode
-  shows placeholder content for those steps and labels it SAMPLE.
+- **Built and tested (v0.5):** 238 tests. All eleven screens from v0.3/v0.4 remain; v0.5 adds
+  keyed authentication of check/deployment records + verify path + tamper detection (4, 6), the
+  `--recheck` command with a deployment-record section (6), and BM25 + phrase-boost retrieval with
+  configurable limits, the minimum-score no-support gate and UNGROUNDED marking (9, 11, 6). Every
+  screen states its data source.
+- **Not built:** public-key signatures (stdlib has no signing primitives; keyed HMAC-SHA256 only),
+  starting or stopping the runtime (you start it; the console only talks to it), model download,
+  fine-tuning (hand-off only), licence / entitlement gate, a scheduling daemon for re-checks (the
+  owner runs `--recheck` or their own scheduler does), a feed service, capacity scheduler. The
+  fixture mode shows placeholder content for those steps and labels it SAMPLE.
 - **No external network calls:** the server binds `127.0.0.1`, answers GET/HEAD plus POST on the
-  five runtime-job routes, and sends `Content-Security-Policy: default-src 'self'; connect-src
-  'self'` so the browser UI can only call the local server. Only `runtime.py` opens a network
-  connection, only to the loopback hosts, with proxies disabled and redirects refused; every other
-  module is guarded by a test to import no network client.
+  six API POST routes, and sends `Content-Security-Policy: default-src 'self'; connect-src 'self'`
+  so the browser UI can only call the local server. Only `runtime.py` opens a network connection,
+  only to the loopback hosts, with proxies disabled and redirects refused; every other module is
+  guarded by a test to import no network client.
 
 ## Run
 
@@ -56,6 +71,8 @@ It prints the URL and opens your default browser on `http://127.0.0.1:8788/`.
 |---|---|
 | `--port N` | Port on 127.0.0.1 (default 8788; `0` picks a free port) |
 | `--data-dir PATH` | Local data directory (default `console/data`; also `$TICO_CONSOLE_DATA_DIR`) |
+| `--recheck` | Re-verify size and SHA-256 of every pinned model file, write `recheck.json` into the data directory, print a summary and exit (0 all match, 1 changed/missing, 2 no pins). No server is started. |
+| `--verify-record FILE` | Recompute the HMAC-SHA256 tag of a saved check/deployment record JSON file and report match/mismatch/unauthenticated (exit 0 match, 1 unauthenticated, 2 mismatch or unreadable). No server is started. |
 | `--no-open` | Do not open a browser |
 | `--verbose` | Log every request |
 | `--version` | Print the version |
@@ -74,11 +91,60 @@ console/data/
   models/<file>      the model files the catalogue points at
   feed.json          optional Home feed items ("optional feed file")
   runtime.json       optional runtime endpoint + model id (loopback only; default: none)
+  record-key.txt     optional owner-held key for keyed authentication (HMAC-SHA256)
+  docsearch.json     optional retrieval limits (top_k, bm25_k1, bm25_b, phrase_boost, min_score, chunk_chars, max_file_bytes, max_files)
+  recheck.json       written by `--recheck`: run time and per-model result
   docs/              optional folder of text files to index (Document search)
   index.json         written by Document search when you index a folder
   benchmark.json     written by Speed measurement when a benchmark runs
   acceptance.json    written by the Acceptance test when it runs
 ```
+
+### Keyed authentication — `record-key.txt` / `$TICO_CONSOLE_RECORD_KEY`
+
+The standard library cannot produce public-key signatures, so records carry **keyed
+authentication (HMAC-SHA256), not a public signature**:
+
+- Put the owner-held key in the environment variable `TICO_CONSOLE_RECORD_KEY` (checked first) or
+  on the first non-empty line of the git-ignored `console/data/record-key.txt`. Minimum 8
+  characters. The key is never read from the repository and is **never printed or written into a
+  record, log or capture** — records show only the key source (`environment` / `file`).
+- With a key, the `authentication` block holds the HMAC-SHA256 tag over the canonical JSON of the
+  record content (every field except `authentication`; sorted keys; whole-number floats written as
+  integers so a browser JSON round-trip does not break the tag).
+- Without a usable key, records stay **`UNAUTHENTICATED`** and the block says why.
+- Verify with **Verify tag** on the Check record or Deployment record screen, `POST
+  /api/verify-record`, or `python -m tico_console --verify-record FILE`. A hand-edited record
+  reports `mismatch`.
+- **Anyone holding the key can produce a valid tag.** A matching tag proves the record was made by
+  someone with the key; it does not identify who. Fixture records are always sample-`UNAUTHENTICATED`.
+
+### `--recheck` — re-verify every pinned model file
+
+`python -m tico_console --recheck` re-reads every model id in `pins.json`, in sorted order, and
+recomputes size and streamed SHA-256 of the file on disk. Each entry is `match`, `changed` (with a
+reason naming the size and/or hash mismatch) or `missing` — nothing is skipped. The report is
+written to `console/data/recheck.json` with a real local timestamp and per-model results; a short
+summary is printed. Exit code 0 when every pinned file matches, 1 when any failed, 2 when there are
+no pins. The deployment record includes a `recheck` section showing the latest report (`NOT RUN`
+until the command has been run). There is no daemon: run it yourself, or from your own scheduler.
+
+### `docsearch.json` (optional — retrieval limits)
+
+Written in `console/data/docsearch.json`; every key is optional, unknown keys are ignored with a
+warning and invalid values fall back to the default with a warning (surfaced on the Document
+search screen):
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `top_k` | `4` | 1–20 | maximum chunks sent with a question |
+| `bm25_k1` | `1.5` | 0–5 | BM25 term-frequency saturation |
+| `bm25_b` | `0.75` | 0–1 | BM25 length normalisation |
+| `phrase_boost` | `0.5` | 0–5 | multiplier bonus for adjacent query-word pairs |
+| `min_score` | `0.15` | 0–10 | minimum chunk score; below it → “No supporting passage was found” |
+| `chunk_chars` | `900` | 40–20,000 | maximum characters per chunk (applied at index time) |
+| `max_file_bytes` | `2097152` | 1 KB–100 MB | files larger than this are skipped at index time |
+| `max_files` | `500` | 1–100,000 | files inspected at index time; remainder skipped with a reason |
 
 ### `runtime.json` (optional — loopback only)
 
@@ -105,8 +171,9 @@ this machine, point the console at it:
 **Single switch to remove the feature:** `RUNTIME_FEATURE = True` at the top of
 `tico_console/runtime.py`. Set it to `False` (or delete `runtime.py`, `runtime_jobs.py`,
 `docsearch.py` and the four runtime screens) and runtime configuration is ignored end-to-end: the
-chip reads “No runtime configured”, the screens show the same note, and the POST routes answer
-`409 no_runtime`. The v0.3 screens keep working unchanged.
+chip reads “No runtime configured”, the screens show the same note, and the runtime POST routes
+answer `409 no_runtime`. The v0.3 screens (plus keyed authentication, `--recheck` and
+`--verify-record`) keep working unchanged.
 
 ### `catalogue.json`
 
@@ -190,8 +257,10 @@ items. `pill` is one of `acc`, `warn`, `ok`.
    `install_allowed` / `deployment.blocked` follow.
 5. **Install never downloads anything.** The Install screen verifies the file you point at and
    states the result on screen. The deployment record is built only from a verified file: real
-   computed hash, real verification timestamp and this machine's probe — and it says **unsigned**
-   because no signing key exists.
+   computed hash, real verification timestamp and this machine's probe. It is **unsigned in the
+   public-key sense** (no signing key or certificate exists) and carries keyed authentication
+   (HMAC-SHA256) when a record key is configured — not a public signature; anyone holding the key
+   can produce a valid tag. Without a key it stays `UNAUTHENTICATED`.
 
 ## The eleven screens
 
@@ -200,14 +269,14 @@ items. `pill` is one of `acc`, `warn`, `ok`.
 | 1 | Machine check | `#/check` | **Live probe** of this machine (read-only, real facts) |
 | 2 | What you need (chat · documents/CSV · fine-tune hand-off) | `#/need` | **Static console options** (product copy) |
 | 3 | Choose a model — context slider, fit for this machine | `#/models` | **Local data** catalogue + **live** machine fit estimate (or **synthetic fixture**) |
-| 4 | Check record — computed from the actual file | `#/check-record` | **Local data** real file verification (or **synthetic fixture**) |
+| 4 | Check record — computed from the actual file; keyed authentication panel (Verify tag / Save JSON) | `#/check-record` | **Local data** real file verification (or **synthetic fixture**) |
 | 5 | Install & wire — verify a pointed file; refuses mismatch | `#/install` | **Local data** file verification; nothing downloaded (or **fixture simulation**) |
-| 6 | Deployment record — real hash/time/machine, measured + acceptance results, unsigned | `#/deployment` | **Local data** verified state + recorded results (or **synthetic fixture**) |
+| 6 | Deployment record — real hash/time/machine, latest re-check, measured + acceptance results, keyed authentication panel | `#/deployment` | **Local data** verified state + recorded results (or **synthetic fixture**) |
 | 7 | Home & feed — status, feed items or “No feed configured” | `#/home` | **Local data** feed file / explicit no-feed state (or **synthetic fixture**) |
 | 8 | Chat — streamed answers from the configured loopback runtime | `#/chat` | **Local data** runtime + verified model record (or **synthetic fixture**) |
-| 9 | Document search — index a local folder, ask with chunk citations | `#/documents` | **Local data** index built from the folder you point at (or **synthetic fixture**) |
+| 9 | Document search — BM25 + phrase-boost retrieval with configured limits, no-support gate, citations and UNGROUNDED marking | `#/documents` | **Local data** index built from the folder you point at (or **synthetic fixture**) |
 | 10 | Speed measurement — 3-run fixed benchmark, real timings | `#/benchmark` | **Local data** measured timings from real requests (or **synthetic fixture**) |
-| 11 | Acceptance test — three questions, recorded into the deployment record | `#/acceptance` | **Local data** recorded answers + timings (or **synthetic fixture**) |
+| 11 | Acceptance test — three questions, UNGROUNDED and no-support marking, recorded into the deployment record | `#/acceptance` | **Local data** recorded answers + timings (or **synthetic fixture**) |
 
 Every screen has a data-source banner (LIVE PROBE / STATIC OPTIONS / REAL LOCAL DATA / SYNTHETIC
 FIXTURE) filled from the API payload; the topbar carries a persistent source chip and a runtime
@@ -234,20 +303,32 @@ memory only and is never written anywhere.
   usage report. The side card shows the verified model record (file, SHA-256, verified time) the
   conversation is tied to.
 - **Document search** (`#/documents`): indexes a folder read-only — `.txt .md .markdown .rst
-  .csv .tsv .json .log`, UTF-8 text only, ≤ 2 MB per file, ≤ 500 files, chunks of ~900 characters
-  on line boundaries. Binary formats, unknown extensions, empty files, NUL bytes, non-UTF-8 and
-  symlinks are skipped and listed with the reason. Questions are matched against chunks (TF-IDF
-  style), the top chunks are sent with the question, and the answer screen lists every chunk sent
-  with its file, line range, score and whether the answer cited it.
+  .csv .tsv .json .log`, UTF-8 text only; per-file size, file count and chunk size come from
+  `docsearch.json` (defaults 2 MB per file, 500 files, chunks of ≤ 900 characters on line
+  boundaries). Binary formats, unknown extensions, empty files, NUL bytes, non-UTF-8 and symlinks
+  are skipped and listed with the reason. Retrieval is **BM25 + phrase boost**: per unique query
+  term, `(idf / idf_max) · tf / (tf + k1 · (1 − b + b · dl / avgdl))` averaged over the unique
+  query terms, multiplied by `1 + phrase_boost · fraction of adjacent query-word pairs found next
+  to each other in the chunk`. The normalized score is in `[0, 1 + phrase_boost]`; the default
+  `min_score` is `0.15`. Chunks below the threshold are filtered out; when the best chunk is below
+  it the answer is **“No supporting passage was found — the best chunk score (X) is below the
+  minimum (Y). Nothing was sent to the runtime.”** and no runtime call is made. Otherwise the top
+  `top_k` chunks are sent with the question, and the screen lists each with file, line range,
+  score and whether the answer cited it. An answer containing no `[n]` marker for a sent chunk is
+  marked **UNGROUNDED** (amber notice) and the hint says so.
 - **Speed measurement** (`#/benchmark`): one fixed prompt, 3 runs, ≤ 64 tokens each. Decode t/s =
   completion tokens / (total time − time to first token); timings are measured with a monotonic
   clock around real requests. A result is labelled “Measured on this machine” only after the run
   completed; results are saved to `console/data/benchmark.json` per model.
 - **Acceptance test** (`#/acceptance`): exactly three questions (≤ 500 characters each). Each is
-  asked once; answers, cited chunks, cited markers, timings and any error per question are
-  recorded and saved to `console/data/acceptance.json`. The reviewer decision is recorded as
-  `not_recorded` — the console does not judge correctness — and the deployment record stays
-  **UNSIGNED**.
+  asked once; answers, cited chunks, cited markers, `grounded`, timings and any error per question
+  are recorded and saved to `console/data/acceptance.json`. An answer that cites no retrieved chunk
+  is recorded with `grounded: false` and shown **UNGROUNDED**; a question whose best chunk scores
+  below `min_score` is recorded with `no_support: true` and an error explaining that nothing was
+  sent to the runtime (no runtime call is made for it). The reviewer decision is recorded as
+  `not_recorded` — the console does not judge correctness. The deployment record carries the
+  grounded/no-support fields; it is unsigned in the public-key sense and keyed-authenticated
+  (HMAC-SHA256) when a record key is configured.
 
 ## What the live probe reads — and what it never does
 
@@ -306,11 +387,15 @@ measurements on the machine.
 ## Where the data lives
 
 - **Local data** (`localdata.py`): `console/data/catalogue.json`, `pins.json`, `feed.json`,
-  `models/`, optional `runtime.json` and `docs/`; saved results in `index.json`,
-  `benchmark.json`, `acceptance.json`. Everything in local mode is computed from these files.
+  `models/`, optional `runtime.json`, `record-key.txt`, `docsearch.json` and `docs/`; saved results
+  in `index.json`, `benchmark.json`, `acceptance.json` and `recheck.json`. Everything in local
+  mode is computed from these files.
+- **Authentication and re-check modules:** `recordauth.py` (key lookup — env then data file —,
+  canonical JSON, HMAC-SHA256 tag, apply/verify, never emits the key), `recheck.py` (per-pin
+  size/SHA-256 re-check, report writer, summary formatter).
 - **Local runtime modules:** `runtime.py` (config, loopback guard, transport, removable switch),
-  `docsearch.py` (chunking, index, search, citations, RAG prompt), `runtime_jobs.py` (chat,
-  documents, benchmark, acceptance, deployment enrichment).
+  `docsearch.py` (chunking, index, BM25 + phrase-boost search, config validation, citations, RAG
+  prompt), `runtime_jobs.py` (chat, documents, benchmark, acceptance, deployment enrichment).
 - **Synthetic fixture** (`sample_data.py`), one place, clearly labelled:
   `MODELS`, `CHECK_RECORDS`, `TEST_QUESTIONS`, `INSTALL_DATA_SUMMARY`, `DEPLOYMENT`, `PLAN`,
   `CLIENT`, `FEED`; hashes and commits start with `sample-`. `SAMPLE_NOTICE` is sent in every
@@ -322,30 +407,31 @@ measurements on the machine.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.4.0"}` |
+| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.5.0"}` |
 | `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "data_source": "probe"}` — fresh probe each call |
 | `GET /api/needs` | needs + context spec + plan/client (`data_source: "local"` or `"fixture"`) |
 | `GET /api/catalog?need=&context=` | catalogue with fit against this machine (`data_source`, `mode`, `counts`, `models`) |
-| `GET /api/check-record?model=&context=[&file=]` | local: record computed from the actual file; fixture: sample record (404 unknown model) |
+| `GET /api/check-record?model=&context=[&file=]` | local: record computed from the actual file + `authentication` block (authenticated tag or UNAUTHENTICATED with reason); fixture: sample record + sample UNAUTHENTICATED block (404 unknown model) |
 | `GET /api/install?model=&need=&context=[&file=]` | local: file verification + steps; `awaiting_file` when no file given; fixture: sample install plan |
-| `GET /api/deployment?model=&need=&context=[&file=]` | local: unsigned record from verified state + recorded runtime results, or `blocked: true` with `blocked_reason`; fixture: sample record |
+| `GET /api/deployment?model=&need=&context=[&file=]` | local: record from verified state + recorded runtime results + `recheck` section + `authentication` block, or `blocked: true` with `blocked_reason` (and latest `recheck`); fixture: sample record + sample UNAUTHENTICATED block |
 | `GET /api/feed?model=&need=&context=` | local: feed file or explicit `empty_state`; fixture: sample feed |
 | `GET /api/runtime` | runtime config state: `configured`, `host_label`, `runtime_model`, `runtime_notice`, `allowed_hosts` |
 | `GET /api/chat?model=&context=[&file=]` | chat readiness: `allowed`, `refusal`, verified `record`, `host_label` |
-| `GET /api/documents?model=&context=[&file=]` | index summary (`index`, `has_index`) + `ask_allowed` / `ask_refusal` |
+| `GET /api/documents?model=&context=[&file=]` | index summary (`index`, `has_index`) + `search_config` + `ask_allowed` / `ask_refusal` |
 | `GET /api/benchmark?model=&context=[&file=]` | saved benchmark for the model (`measured`, `result`, `label`) + `allowed` / `refusal` |
 | `GET /api/acceptance?model=&context=[&file=]` | readiness (`runtime`, `model_verified`, `index`, `ready`) + saved result |
 | `POST /api/chat` | `{model, need, context, file, question, messages}` → **NDJSON stream**: `{type:"meta"}`, `{type:"delta", text}`, `{type:"done", ttft_ms, total_ms, …}` |
-| `POST /api/documents/index` | `{folder}` → indexed + skipped lists with reasons, stats, saved index |
-| `POST /api/documents/ask` | `{model, need, context, file, question}` → **NDJSON stream** with `citations` in `meta` |
+| `POST /api/documents/index` | `{folder}` → indexed + skipped lists with reasons, stats, saved index, `search_config` |
+| `POST /api/documents/ask` | `{model, need, context, file, question}` → **NDJSON stream** with `citations`, `best_score`, `min_score` in `meta` and `grounded`, `cited_markers` in `done`; when the best chunk is below `min_score` → **JSON** `{ok: false, error_code: "no_support", no_support: true, error, best_score, min_score, citations: []}` and no runtime call |
 | `POST /api/benchmark` | `{model, need, context, file}` → 3 real runs, medians, `measured: true`, saved to `benchmark.json` |
-| `POST /api/acceptance` | `{model, need, context, file, questions:[q1,q2,q3]}` → recorded questions, `status` `recorded` or `incomplete`, saved to `acceptance.json` |
+| `POST /api/acceptance` | `{model, need, context, file, questions:[q1,q2,q3]}` → recorded questions (incl. `grounded`, `no_support`), `status` `recorded` or `incomplete`, saved to `acceptance.json` |
+| `POST /api/verify-record` | `{record: <check or deployment record>}` (or the record object as the body) → `{ok, status: "match" | "mismatch" | "unauthenticated", match, scheme, label, record_kind, record_id, expected_tag, computed_tag, key_source, reason}`; bad `record` field → `400 bad_request` |
 | `GET /` | the app (`web/index.html`, `app.js`, `console.css`) |
 
 All `/api/*` responses are JSON (or `text/x-ndjson` for the two streaming POST routes),
 `Cache-Control: no-store`, with the same-origin CSP header. Every screen payload carries
 `data_source` (`probe` / `static` / `local` / `fixture`) and `data_source_label`; every payload
-also carries `mode` (`local` or `fixture`). In fixture mode the five runtime routes answer with a
+also carries `mode` (`local` or `fixture`). In fixture mode the six POST routes answer with a
 labelled fixture payload (`error_code: "fixture_mode"`, `configured: false`); unknown POST paths
 answer `404 {"error": "not_found"}`.
 
@@ -356,7 +442,7 @@ cd console/core
 python -m pytest -q
 ```
 
-**200 tests**:
+**238 tests**:
 
 - `test_probe.py` / `test_assess.py` — pure parsers, generic hardware labels, live probe against
   this host, every readiness tier boundary, synthetic copy.
@@ -369,6 +455,22 @@ python -m pytest -q
   mismatch / missing pin / size mismatch / wrong format / missing file, local screen payloads,
   unsigned deployment record built from verified state, feed file vs explicit “No feed
   configured”, and the HTTP server in local mode.
+- `test_recordauth.py` — key resolution (env before file, short/empty refused, key never in
+  output), canonical JSON float normalisation, apply/verify with a key, tamper detection on field
+  edit / tag edit / wrong key, unauthenticated sample and missing-key cases, check and deployment
+  payloads carry an authentication block with and without a key, fixture records always sample
+  UNAUTHENTICATED, `POST /api/verify-record` (match, mismatch, bad request, fixture mode), CLI
+  `--verify-record` exit codes and key never printed.
+- `test_recheck.py` — `run_recheck` match report with real timestamp, changed same-size and
+  wrong-size failures with reasons, missing file and ghost pin, no pins → nothing written, latest
+  re-check in the deployment record (NOT RUN / MATCHED / CHANGED OR MISSING, blocked record), CLI
+  `--recheck` summary and exit codes.
+- `test_retrieval.py` — BM25 + phrase-boost ordering, rare term beats common term, demo docs
+  ranking, threshold filtering, config defaults/validation/warnings/unreadable files, configurable
+  chunk size/top_k/file limit, `min_score` override and no-support result, `search_config` in
+  documents status/index, no-support `ask_prepare` with zero runtime calls, server no-support JSON
+  and grounded/cited-markers in `done`, acceptance grounded + ungrounded + no-support recorded
+  without sending it, deployment preserves grounded/no-support.
 - `test_runtime.py` — `runtime.json` loading (accept loopback, refuse every non-loopback host,
   user-info, query/fragment, bad scheme, bad timeout), the `RUNTIME_FEATURE` switch off, the
   guard runs before any connection, SSE streaming deltas + usage, JSON fallback, missing usage,
@@ -390,12 +492,18 @@ python -m pytest -q
   the `path` variable, fixture data isolated to `sample_data.py`.
 
 `verification/` holds captures of the screens driven in a headless browser against the local data
-directory: v0.3 — `v03-01-machine-check.png` … `v03-08-home-no-feed.png`; v0.4 — with **no
+directory: v0.3 — `v03-01-machine-check.png` … `v03-09-install-refused.png`; v0.4 — with **no
 runtime configured** `v04-01-chat-no-runtime.png` … `v04-04-acceptance-no-runtime.png`; with a
 **loopback runtime configured** (a local `FakeRuntime` on 127.0.0.1) `v04-05-chat-answer.png`,
 `v04-06-documents-ask.png`, `v04-07-benchmark.png`, `v04-08-acceptance.png`,
-`v04-09-deployment-record.png`; and `v04-10-non-loopback-refused.png` showing a non-loopback
-`runtime.json` refused. Mockup captures live in `../../mockups/screens/`.
+`v04-09-deployment-record.png`; `v04-10-non-loopback-refused.png` showing a non-loopback
+`runtime.json` refused; v0.5 — `v05-01-check-record-unauthenticated.png`,
+`v05-02-check-record-authenticated-verified.png`,
+`v05-03-deployment-recheck-authenticated.png`,
+`v05-04-documents-no-support.png`, `v05-05-documents-ungrounded.png`,
+`v05-06-acceptance-ungrounded-no-support.png`,
+`v05-07-deployment-recheck-changed.png` (stub-runtime banners and disclosure are recorded in
+`verification/README.md`). Mockup captures live in `../../mockups/screens/`.
 
 ## Layout
 
@@ -410,17 +518,19 @@ console/
       sample_data.py     ALL synthetic fixture data (clearly labelled; one place to replace)
       localdata.py       local data dir loading, file hashing/format detection, local payloads
       runtime.py         runtime.json loading, loopback guard, streaming transport, removable switch
-      docsearch.py       text-file chunking, local index, TF-IDF search, citations, RAG prompt
+      recordauth.py      keyed authentication (HMAC-SHA256): key lookup, canonical JSON, apply/verify
+      recheck.py         on-demand re-check of pinned files, recheck.json report, summary formatter
+      docsearch.py       text-file chunking, local index, configurable BM25 + phrase-boost search, citations, RAG prompt
       runtime_jobs.py    chat, documents, benchmark, acceptance, deployment enrichment
       catalog.py         pure fit / fixture screen logic (steps 2–6 + Home)
       server.py          threaded localhost HTTP server: API + static + CSP, local/fixture routing
-      __main__.py        `python -m tico_console`
+      __main__.py        `python -m tico_console` (+ `--recheck`, `--verify-record`)
     web/
       index.html         all eleven screens (single-page, hash routes)
-      app.js             hash router, data-source banners, local verification UI, runtime screens
+      app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens
       console.css        shared styles (same palette as ../../mockups)
-    tests/               pytest suite (200 tests)
-    verification/        screen captures (v0.3 + v0.4)
+    tests/               pytest suite (238 tests)
+    verification/        screen captures (v0.3 + v0.4 + v0.5)
     pyproject.toml       metadata + pytest config (no runtime dependencies)
     LICENSE              Apache-2.0
   data/                ← git-ignored local data directory (never committed)
@@ -431,10 +541,13 @@ console/
 
 1. Start/stop a runtime on the verified file (the console currently only talks to a runtime you
    started) and record warm/cold start-up times in the deployment record.
-2. Offline licence file (Ed25519) and the Pro/Ultra gates; advisory feed and weekly digest.
-3. Sign deployment records and make the weekly re-check automatic.
-4. More document formats (parsed, not just text), a relevance model beyond TF-IDF-style scoring,
-   and selectable benchmark prompts.
+2. Offline licence file and the Pro/Ultra gates; advisory feed and weekly digest. (A public-key
+   signature over records needs a signing library or an external tool — the core stays stdlib-only
+   and therefore offers keyed HMAC-SHA256 authentication only.)
+3. An owner-scheduled re-check and drift notifications (the core ships the on-demand `--recheck`
+   command and the deployment-record section; no daemon).
+4. More document formats (parsed, not just text), a learned relevance model beyond BM25 + phrase
+   boost, and selectable benchmark prompts.
 
 ## Licence
 
