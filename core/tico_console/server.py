@@ -18,20 +18,24 @@ Data source
 -----------
 When the data directory (default ``console/data``, never committed) contains a
 catalogue file, the console works in **local mode**: check records, install
-verification, the deployment record, the Home feed and the local-runtime jobs
+verification, the deployment record, the Home status and the local-runtime jobs
 are computed from actual local files. Otherwise it falls back to the labelled
 synthetic fixture in ``sample_data.py``. Every response says which source it used.
 
 Routes
 ------
 GET  /api/health           service + version
+GET  /api/licence          offline licence status + machine code (always available)
+POST /api/licence/check    re-verify the licence file and fingerprint now (always available)
 GET  /api/machine          live read-only probe + readiness assessment (step 1)
 GET  /api/needs            the three needs + context spec (step 2)
 GET  /api/catalog          catalogue with fit for this machine (step 3)
 GET  /api/check-record     check record for ?model=<id> [&file=<path>] (step 4)
 GET  /api/install          install plan / file verification for ?model= [&file=] (step 5)
 GET  /api/deployment       deployment record for ?model= [&file=] (step 6)
-GET  /api/feed             Home feed + status (Home)
+GET  /api/home             local status + security & model watch (Home)
+GET  /api/watch            security & model watch config, latest result, notifications
+POST /api/watch/check      run the security & model watch now
 GET  /api/runtime          loopback runtime configuration state
 GET  /api/chat             chat readiness for ?model= [&file=]
 POST /api/chat             stream one answer (NDJSON) from the loopback runtime
@@ -45,6 +49,14 @@ POST /api/acceptance       run the three-question acceptance test
 POST /api/verify-record    recompute a record's keyed authentication tag (HMAC-SHA256)
 GET  /api/providers        configured model providers (no token values, no network)
 POST /api/providers/refresh fetch an enabled provider's read-only catalog and cache it
+
+Licence gate
+------------
+The licence is verified offline (Ed25519 signature, machine fingerprint,
+version line, expiry) at start and cached until the licence file changes or
+the day rolls over. When the console is unlicensed, every page and API route
+is refused with a plain reason except the licence page (``/``, ``/licence``),
+its static assets and its API (``GET /api/licence``, ``POST /api/licence/check``).
 """
 
 from __future__ import annotations
@@ -55,8 +67,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (
-    __version__, catalog, localdata, product, providers, recordauth, runtime,
-    runtime_jobs, sample_data,
+    __version__, catalog, licensing, localdata, product, providers, recordauth,
+    runtime, runtime_jobs, sample_data, watch,
 )
 from .assess import assess
 from .probe import collect_machine, scope_from_machine
@@ -139,10 +151,27 @@ def create_server(
     assess_fn=assess,
     verbose: bool = False,
     data_dir: str | None = None,
+    watch_scheduler: bool = False,
+    licence_verifier=None,
 ) -> ThreadingHTTPServer:
-    """Create the HTTP server. ``port=0`` lets the OS pick a free port."""
+    """Create the HTTP server. ``port=0`` lets the OS pick a free port.
+
+    ``watch_scheduler=True`` starts the background security & model watch thread
+    in local mode (the CLI passes it; tests keep it off unless they test the
+    scheduler explicitly).
+
+    ``licence_verifier`` is a test seam only: a callable ``(force=False) -> status``
+    used by tests to inject a synthetic key pair and licence. The CLI never
+    passes it and no request, file or environment value can set it.
+    Raises ``licensing.IssuerKeyLeakError`` when an issuer private key is found
+    inside the data directory.
+    """
     web_root = os.path.realpath(web_dir)
     data_root = localdata.resolve_data_dir(data_dir)
+    licensing.assert_no_issuer_private_key(data_root)
+    if licence_verifier is None:
+        licence_checker = licensing.LicenceChecker(data_root, version=__version__)
+        licence_verifier = licence_checker.status
     if probe_fn is None:
         probe_fn = lambda: collect_machine(data_root)
 
@@ -234,6 +263,34 @@ def create_server(
                 return None
             return candidate if os.path.isfile(candidate) else None
 
+        def _serve_file(self, target: str) -> None:
+            try:
+                with open(target, "rb") as handle:
+                    body = handle.read()
+            except OSError:
+                return self._text(404, "Not found")
+            ext = os.path.splitext(target)[1].lower()
+            content_type = _CONTENT_TYPES.get(ext, "application/octet-stream")
+            self._send(200, body, content_type)
+
+        def _serve_web_file(self, name: str) -> None:
+            target = self._resolve_static("/" + name)
+            if target is None:
+                return self._text(404, "Not found")
+            return self._serve_file(target)
+
+        def _licence_status(self, *, force: bool = False) -> dict:
+            return httpd.licence_verifier(force=force)
+
+        def _discard_body(self) -> None:
+            raw_length = self.headers.get("Content-Length")
+            try:
+                length = int(raw_length) if raw_length is not None else 0
+            except ValueError:
+                return
+            if 0 < length <= MAX_JSON_BODY:
+                self.rfile.read(length)
+
         # -- GET routes ----------------------------------------------------- #
 
         def _handle(self) -> None:
@@ -244,6 +301,33 @@ def create_server(
             def arg(name: str) -> str | None:
                 values = query.get(name)
                 return values[0] if values else None
+
+            licence_status = self._licence_status()
+            licensed = bool(licence_status.get("licensed"))
+            if path == "/api/licence":
+                return self._json(200, licence_status)
+            if not licensed:
+                if path in ("/", "/licence", "/licence.html"):
+                    return self._serve_web_file("licence.html")
+                if path in ("/licence.js", "/console.css"):
+                    return self._serve_web_file(path.lstrip("/"))
+                plain = licence_status.get("reason") or (
+                    "this console is not licensed for this machine."
+                )
+                if path.startswith("/api/"):
+                    return self._json(403, {
+                        "ok": False,
+                        "error_code": "unlicensed",
+                        "error": "Licence required — " + plain,
+                        "licence": licence_status,
+                    })
+                return self._text(
+                    403,
+                    "Licence required — " + plain
+                    + " Open /licence to see the machine code for this machine.",
+                )
+            if path in ("/licence", "/licence.html"):
+                return self._serve_web_file("licence.html")
 
             local = localdata.is_local_mode(data_root)
             mode = "local" if local else "fixture"
@@ -281,7 +365,7 @@ def create_server(
                         **catalog.fixture_fields(),
                         "needs": catalog.needs(),
                         "context": catalog.context_spec(),
-                        "plan": sample_data.PLAN,
+                        "package": sample_data.PACKAGE,
                         "client": sample_data.CLIENT,
                     }
                 return self._json(200, payload)
@@ -364,19 +448,36 @@ def create_server(
                 if record is None:
                     return self._not_found()
                 return self._json(200, record)
-            if path == "/api/feed":
+            if path == "/api/home":
+                scheduler = getattr(httpd, "watch_scheduler", None)
                 if local:
-                    payload = localdata.feed_payload(
+                    watch_payload = watch.watch_payload(data_root, scheduler=scheduler)
+                    payload = localdata.home_payload(
                         data_root, arg("model"), probe_fn(),
                         context_tokens=arg("context"), need=arg("need"),
+                        watch=watch_payload,
                     )
+                    if payload is not None:
+                        payload["watch"] = watch_payload
                 else:
-                    payload = catalog.feed(
+                    payload = catalog.home(
                         arg("model"), probe_fn(),
                         context_tokens=arg("context"), need=arg("need"),
                     )
+                    if payload is not None:
+                        payload["watch"] = watch.sample_watch_payload()
                 if payload is None:
                     return self._not_found()
+                return self._json(200, payload)
+            if path == "/api/watch":
+                scheduler = getattr(httpd, "watch_scheduler", None)
+                if local:
+                    payload = watch.watch_payload(data_root, scheduler=scheduler)
+                    payload["mode"] = mode
+                    payload["sample"] = False
+                    payload["data_source_label"] = product.SOURCE_LABELS["local"]
+                else:
+                    payload = watch.sample_watch_payload()
                 return self._json(200, payload)
 
             # -- local runtime status (GET) ------------------------------- #
@@ -415,14 +516,7 @@ def create_server(
             target = self._resolve_static(path)
             if target is None:
                 return self._text(404, "Not found")
-            try:
-                with open(target, "rb") as handle:
-                    body = handle.read()
-            except OSError:
-                return self._text(404, "Not found")
-            ext = os.path.splitext(target)[1].lower()
-            content_type = _CONTENT_TYPES.get(ext, "application/octet-stream")
-            self._send(200, body, content_type)
+            return self._serve_file(target)
 
         # -- POST routes ---------------------------------------------------- #
 
@@ -529,6 +623,22 @@ def create_server(
         def _handle_post(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
             path = urllib.parse.unquote(parsed.path)
+            if path == "/api/licence/check":
+                self._discard_body()
+                status = self._licence_status(force=True)
+                return self._json(200, status)
+            licence_status = self._licence_status()
+            if not licence_status.get("licensed"):
+                self._discard_body()
+                plain = licence_status.get("reason") or (
+                    "this console is not licensed for this machine."
+                )
+                return self._json(403, {
+                    "ok": False,
+                    "error_code": "unlicensed",
+                    "error": "Licence required — " + plain,
+                    "licence": licence_status,
+                })
             local = localdata.is_local_mode(data_root)
             try:
                 body = self._read_json_body()
@@ -541,10 +651,37 @@ def create_server(
             routes = {
                 "/api/chat", "/api/documents/index", "/api/documents/ask",
                 "/api/benchmark", "/api/acceptance", "/api/verify-record",
-                "/api/providers/refresh",
+                "/api/providers/refresh", "/api/watch/check",
             }
             if path not in routes:
                 return self._json(404, {"error": "not_found"})
+            if path == "/api/watch/check":
+                if not local:
+                    return self._json(409, {
+                        **catalog.fixture_fields(),
+                        "ok": False,
+                        "error_code": "fixture_mode",
+                        "error": (
+                            "Local mode required — the console is showing the synthetic "
+                            "fixture (console/data/catalogue.json is missing)."
+                        ),
+                    })
+                try:
+                    watch.run_watch(data_root, probe_fn(), trigger="manual")
+                    payload = watch.watch_payload(
+                        data_root, scheduler=getattr(httpd, "watch_scheduler", None)
+                    )
+                except OSError as error:
+                    return self._json(500, {
+                        "ok": False,
+                        "error_code": "storage_error",
+                        "error": f"Could not write the watch result: {error}",
+                    })
+                payload["mode"] = "local"
+                payload["sample"] = False
+                payload["data_source_label"] = product.SOURCE_LABELS["local"]
+                payload["ran"] = True
+                return self._json(200, payload)
             if path == "/api/providers/refresh":
                 if not local:
                     return self._json(409, {
@@ -634,4 +771,24 @@ def create_server(
     httpd.daemon_threads = True
     httpd.web_root = web_root
     httpd.data_root = data_root
+    httpd.licence_verifier = licence_verifier
+    if watch_scheduler:
+        scheduler = watch.WatchScheduler(
+            data_root,
+            probe_fn=probe_fn,
+        )
+        httpd.watch_scheduler = scheduler
+        scheduler.start()
+        original_close = httpd.server_close
+
+        def _close_with_scheduler():
+            try:
+                scheduler.stop()
+            except Exception:  # noqa: BLE001 - shutdown must always close the socket
+                pass
+            original_close()
+
+        httpd.server_close = _close_with_scheduler
+    else:
+        httpd.watch_scheduler = None
     return httpd

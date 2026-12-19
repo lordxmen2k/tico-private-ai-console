@@ -179,6 +179,43 @@ appears in any payload, log, cache or capture. The suite covers config parsing, 
 tokens, redaction, unreachable/rate-limited/malformed/bad-token/redirect cases, cache retention
 and the provider API routes; see `core/README.md` §Tests.
 
+## v1.0.0 — offline machine-bound licence and security & model watch (19 Dec 2026)
+
+The console now verifies a signed licence file at `console/data/licence.json` offline (Ed25519 with
+the issuer public key embedded in `core/tico_console/licensing.py`; no Tico server contacted,
+nothing reported). A licence was issued for this machine with the operator-only issuer CLI
+(`python -m tico_console.licence_tool issue`; its private key is kept outside the repository) and
+placed in the git-ignored `console/data/`. Live checks on the worktree build (port 8791, same local
+data directory):
+
+- **Unlicensed (no `licence.json`).** `GET /api/licence` returned `licensed: false`, `reason_code:
+  missing` and the machine code; `GET /` served the licence page; `/api/health` and `/app.js`
+  answered `403` with `error_code: "unlicensed"`.
+- **Issuing the licence while the server was running** flipped `GET /api/licence` to `licensed:
+  true` (hardware binding, firmware UUID primary) without a restart; `/api/health`, `/`, `/licence`,
+  `/app.js`, `/api/home`, `/api/watch` and `/api/providers` answered `200`, and `POST
+  /api/licence/check` returned the licensed status.
+- **Moving `licence.json` aside** flipped the running server back to `licensed: false`
+  (`reason_code: missing`) with `/api/health` → `403` and `/` serving the licence page (machine code
+  and Copy button present); restoring the file flipped it back to licensed, again without a restart.
+- **Headless browser.** The licence page showed Licensed, the licence id, customer label, version
+  line `1.x`, term "Perpetual for version line 1.x", issuer key id and the machine code. Unlicensed,
+  `/` showed the licence page with status Not licensed, the reason, the machine code, Copy / Check
+  now buttons, and the "Open the console" link hidden. The main app sidebar showed the Licence link
+  and `v1.0.0` from `/api/health` when licensed.
+- **Network blocked.** In a process where `socket.socket.connect`, `socket.create_connection` and
+  `socket.getaddrinfo` were replaced by a raiser, `licensing.LicenceChecker(...).status(force=True)`
+  on the same data directory returned `licensed: true` — licence verification makes no network call.
+- **Private key absent.** The issuer private key value and its prefix were searched across the
+  worktree, the main `console/` folder and the data directory: 0 hits; the public key is embedded in
+  `licensing.py` as intended.
+
+Captures from the live run contain the real machine code and host facts and stay under the
+git-ignored `console/data/local-run/` (`v100-licence-licensed.png`,
+`v100-licence-unlicensed.png`, `v100-home-licensed.png`); none are committed. No raw hardware
+identifier appears in any payload, log, capture or record — the machine code carries salted hashes
+only. The unit suite in the worktree: **604 passed, 1 skipped** (605 tests).
+
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 
 The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic
@@ -223,6 +260,7 @@ host's real read-only machine probe (shown with generic hardware labels).
 
 - Real runtime behavior, real model answers, real tokens/sec, start-up time, memory use, or
   compatibility with any specific runtime implementation.
-- A public-key signature (none is possible with the standard library): records carry keyed
-  authentication (HMAC-SHA256) when a record key is configured, and anyone holding the key can
-  produce a valid tag. Licence gating, a live feed, a scheduling daemon or downloads are not built.
+- A public-key signature over records: records carry keyed authentication (HMAC-SHA256) when a
+  record key is configured, and anyone holding the key can produce a valid tag. (Licence files use
+  the pure-stdlib Ed25519 in `licensing.py`; the live licence states are described in the v1.0.0
+  section above.) There is no live feed, no scheduling daemon and no downloads.

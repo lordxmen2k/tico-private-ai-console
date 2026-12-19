@@ -269,8 +269,10 @@ def test_deployment_record_is_sample_and_carries_machine_facts():
     assert data["acceptance"]["status"] == "passed"
     assert data["acceptance"]["sample"] is True
     assert len(data["acceptance"]["questions"]) == 3
-    assert data["plan"]["sample"] is True
-    assert data["plan"]["price_usd_month"] == 199
+    assert data["package"]["sample"] is True
+    assert data["package"]["edition"] == "Enterprise"
+    assert data["package"]["expires"] is None
+    assert "plan" not in data and "renewal_items" not in data and "stop_note" not in data
     assert data["machine"]["gpu_name"] == "RenderGPU RX 4070 SUPER"
     assert data["assessment"]["label"] == "READY"
     assert box == before  # input not mutated
@@ -287,31 +289,35 @@ def test_deployment_record_unknown_model_returns_none():
 
 
 # --------------------------------------------------------------------------- #
-# Feed
+# Home — local status + watch fixture
 # --------------------------------------------------------------------------- #
 
-def test_feed_defaults_to_sample_installed_model():
-    data = catalog.feed(None, machine(), 8000, "documents")
+def test_home_defaults_to_sample_installed_model():
+    data = catalog.home(None, machine(), 8000, "documents")
     assert data["sample"] is True
     assert data["data_source"] == "fixture"
-    assert data["feed_configured"] is True
     assert "SAMPLE DATA" in data["notice"]
     assert data["installed"]["model_id"] == "kestrel-4-35b-a3b"
     assert "SAMPLE" in data["installed"]["state"]
     assert all(item["sample"] is True for item in data["items"])
-    assert data["stats"][2]["value"] == "0"  # no outbound requests
-    assert "no outbound network calls" in data["stats"][2]["sub"]
-    assert "SAMPLE LICENCE" in data["stats"][3]["sub"]
+    assert data["stats"][2]["label"] == "Network checks"
+    assert "Off" in data["stats"][2]["value"]
+    assert data["stats"][3]["label"] == "Package"
+    assert "1.x updates included" in data["stats"][3]["value"]
+    assert "Nothing expires" in data["stats"][3]["sub"]
     assert data["machine"]["gpu_name"] == "RenderGPU RX 4070 SUPER"
     assert data["verified_models"] == len(sample_data.MODELS)
-    assert "sample models" in data["footer"]
+    assert "nothing expires" in data["footer"]
+    assert "network checks off" in data["footer"]
+    assert "Licence" not in [stat["label"] for stat in data["stats"]]
+    assert "feed_configured" not in data and "next_feed" not in data
 
 
-def test_feed_reflects_selected_model():
-    data = catalog.feed("kestrel-3.5-9b", machine(), 8000, "chat")
+def test_home_reflects_selected_model():
+    data = catalog.home("kestrel-3.5-9b", machine(), 8000, "chat")
     assert data["installed"]["model_name"] == "Kestrel 3.5 9B"
     assert data["stats"][0]["value"] == "Kestrel 3.5 9B · Q8_0"
 
 
-def test_feed_unknown_model_returns_none():
-    assert catalog.feed("nope", machine(), 8000, "documents") is None
+def test_home_unknown_model_returns_none():
+    assert catalog.home("nope", machine(), 8000, "documents") is None

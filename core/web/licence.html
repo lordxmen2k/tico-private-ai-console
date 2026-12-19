@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<!-- Copyright 2026 Tico Internet LLC — SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Licence — Tico Private AI Console</title>
+<link rel="stylesheet" href="/console.css">
+</head>
+<body class="licence-page">
+<div class="licence-shell">
+  <header class="licence-head">
+    <div class="brand"><span class="logo"></span><div><b>Tico Private AI Console</b><span>Private AI, verified</span></div></div>
+    <span class="chip" id="licenceChip"><span class="dot" id="licenceDot"></span><span id="licenceChipText">reading licence…</span></span>
+  </header>
+  <main class="licence-main">
+    <div class="head">
+      <h2>Licence</h2>
+      <p class="lead">This console verifies its licence offline on this machine. No Tico server is contacted and nothing is sent anywhere.</p>
+    </div>
+    <div class="licence-banner" id="licenceBanner">Reading the licence file…</div>
+    <div class="licence-grid">
+      <section class="card">
+        <h3>Licence status</h3>
+        <div class="kv">
+          <div class="k">Status</div><div id="licStatus">—</div>
+          <div class="k">Reason</div><div id="licReason">—</div>
+          <div class="k">Licence id</div><div id="licId">—</div>
+          <div class="k">Customer</div><div id="licCustomer">—</div>
+          <div class="k">Version line</div><div id="licLine">—</div>
+          <div class="k">Term</div><div id="licTerm">—</div>
+          <div class="k">Issued</div><div id="licIssued">—</div>
+          <div class="k">Issuer key id</div><div id="licIssuer">—</div>
+        </div>
+        <div class="licence-actions">
+          <button class="btn" id="licenceCheckNow" type="button">Check now</button>
+          <a class="btn" id="licenceBack" href="/" hidden>Open the console</a>
+        </div>
+        <p class="small muted" id="licenceCheckNote">Verification is local: Ed25519 signature, machine binding, version line and expiry.</p>
+      </section>
+      <section class="card">
+        <h3>This machine</h3>
+        <div class="kv">
+          <div class="k">Console version</div><div id="licConsoleVersion">—</div>
+          <div class="k">Binding</div><div id="licBinding">—</div>
+          <div class="k">Weaker binding</div><div id="licWeaker">—</div>
+        </div>
+        <div class="licence-code-label">Machine code — send this to Tico Internet LLC (contact@ticointernet.com) to receive or reissue a licence for this machine. It contains only salted hashes, never raw identifiers.</div>
+        <code class="licence-code" id="machineCode">reading machine code…</code>
+        <div class="licence-actions">
+          <button class="btn" id="copyMachineCode" type="button">Copy machine code</button>
+          <span class="small muted" id="copyHint"></span>
+        </div>
+        <p class="small muted" id="weakerNote" hidden>This machine has no stable hardware identity to bind to — containers have no stable hardware identity. The licence is bound to the data volume identity instead, which is a weaker binding. Keep the data directory intact, or ask for a reissue after moving to a new volume.</p>
+      </section>
+    </div>
+    <section class="card licence-help">
+      <h3>How the licence works</h3>
+      <div class="licence-help-grid">
+        <div>
+          <b>One licence, one machine.</b>
+          <p>The licence is a signed JSON file at <span class="mono">console/data/licence.json</span>. The signature uses Ed25519 and is checked locally with the public key built into the console; no network call is made.</p>
+        </div>
+        <div>
+          <b>Within the purchased version line.</b>
+          <p>An Enterprise licence is perpetual for the version line it covers (1.x): nothing expires within that line and every 1.x update is included. A newer version line (2.0 and later) needs its own yearly licence, which expires on the date written in that licence.</p>
+        </div>
+        <div>
+          <b>When this machine is unlicensed.</b>
+          <p>The console starts but serves only this licence page and its API. Every other page and API route is refused with a plain reason until a valid licence for this machine is in place.</p>
+        </div>
+        <div>
+          <b>Hardware or volume changes.</b>
+          <p>A licensed machine keeps working when one secondary hardware identifier changes (for example a graphics adapter). If the primary identifier or the TPM endorsement key changes, send the new machine code to Tico for a reissue.</p>
+        </div>
+      </div>
+      <p class="small muted">Honest limits: an administrator who can modify the software on this machine can bypass an offline check; the console does not report usage anywhere and cannot detect offline tampering from outside.</p>
+    </section>
+  </main>
+</div>
+<script src="/licence.js" defer></script>
+</body>
+</html>

@@ -14,6 +14,7 @@ import pytest
 from tico_console import localdata, probe, recordauth
 from tico_console.assess import assess
 from tico_console.server import create_server
+from licence_testkit import licensed_verifier
 from test_localdata import machine, make_data_dir
 
 
@@ -33,7 +34,7 @@ def container_machine(**overrides):
 
 @contextlib.contextmanager
 def _server(probe_snapshot, data_dir):
-    httpd = create_server(port=0, probe_fn=lambda: probe_snapshot, data_dir=str(data_dir))
+    httpd = create_server(port=0, probe_fn=lambda: probe_snapshot, data_dir=str(data_dir), licence_verifier=licensed_verifier())
     host, port = httpd.server_address
     thread = threading.Thread(
         target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True

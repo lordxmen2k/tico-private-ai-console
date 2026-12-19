@@ -18,6 +18,7 @@ import pytest
 
 from tico_console import catalog, localdata, probe, recordauth
 from tico_console.server import create_server
+from licence_testkit import licensed_verifier
 from test_localdata import machine, make_data_dir
 
 SYNTHETIC_LABEL = "Synthetic Chatbox"
@@ -315,7 +316,7 @@ def test_runtime_detection_from_machine_keeps_configured_entries():
 
 @contextlib.contextmanager
 def _default_server(data_dir):
-    httpd = create_server(port=0, data_dir=str(data_dir))
+    httpd = create_server(port=0, data_dir=str(data_dir), licence_verifier=licensed_verifier())
     host, port = httpd.server_address
     thread = threading.Thread(
         target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True

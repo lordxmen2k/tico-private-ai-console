@@ -1,26 +1,34 @@
-# Tico Private AI Console — project folder
+# Tico Private AI Console — Enterprise package (v1.0.0)
 
 *A Tico Internet LLC product — ticointernet.com.*
 
 **Repo:** <https://github.com/lordxmen2k/tico-private-ai-console> (private; this folder is the repo root).
 
-The console is split into two folders by licence, so a public release contains only what we
-choose to distribute.
+The console is **one self-contained Enterprise package**. Version 1.x is a single release line: the
+whole console ships together, runs entirely on this machine, and depends on **no Tico server** for
+notifications, advisories, updates, licence checks or anything else. There is no paid feed, no plan
+tiers and no subscription. A 1.x licence is perpetual and every 1.x update is included; a future
+2.0 is separately licensed — see [`LICENSE-EULA.md`](LICENSE-EULA.md). The software verifies an
+**offline, machine-bound signed licence** file on this machine (`console/data/licence.json`,
+Ed25519, no Tico server contacted) — see [`LICENSING.md`](LICENSING.md). Without a valid licence
+the console serves only its licence page (where you read and copy the machine code) and the licence
+API; every other screen and API route answers `403 unlicensed`.
 
-| Folder | Licence | Contents | Distributed publicly? |
+| Folder | Licence | Contents | Distributed |
 |---|---|---|---|
-| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: live machine probe + readiness with honest runtime detection (unconfigured unless `console/data/probe.json` is supplied), owner-configured model providers (every provider disabled by default; read-only HTTPS catalog caching with runtime bearer tokens), and the twelve-screen console (real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image with container-scope notice, labelled synthetic fixture fallback), tests | Yes |
-| [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional feed, optional `runtime.json`, optional `probe.json`, optional `providers.json`, provider cache, optional `record-key.txt`, optional `docsearch.json`, re-check report, results and documents folder. **Git-ignored — never committed.** | No |
-| [`pro/`](pro/README.md) | **Proprietary commercial EULA** (`pro/LICENSE-EULA.md`) | Paid modules — verification feed client, scheduler/Ultra features, reports, licence gate, team console. **None built yet.** | No |
+| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) for source files carrying `SPDX-License-Identifier: Apache-2.0`; package terms in [`LICENSE-EULA.md`](LICENSE-EULA.md) | The console application: live machine probe + readiness with honest runtime detection (unconfigured unless `console/data/probe.json` is supplied), owner-configured model providers (every provider disabled by default; read-only HTTPS catalog caching with runtime bearer tokens), the twelve-screen console, the local **security & model watch** (scheduled check + **Check now**), real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), **offline machine-bound licence verification** (Ed25519, `console/data/licence.json`, licence page at `/licence`), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image with container-scope notice, labelled synthetic fixture fallback, tests | Yes — part of the single package |
+| [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional `runtime.json`, optional `probe.json`, optional `providers.json`, provider cache, optional `watch.json`, optional `advisories.json`, `watch-result.json`, optional `record-key.txt`, optional `docsearch.json`, `licence.json` (the signed licence for this machine), optional `volume-id` (fallback binding only), re-check report, results and documents folder. **Git-ignored — never committed.** | No |
+| [`pro/`](pro/README.md) | **retired** | Documentation notes only, kept for history: disposition of the retired free-core/paid-modules split, plus a mirrored copy of the package licence. Holds no code and is not a separate distribution. | No |
+| [`LICENSE-EULA.md`](LICENSE-EULA.md) | **Enterprise package licence** | Terms for the package: one US$15,000 one-time licence covering the software and every 1.x update; a future 2.0 is separately licensed yearly. Offline machine-bound licence verification, no subscription for 1.x, no Tico server dependency, no call-home. | Yes |
+| [`LICENSING.md`](LICENSING.md) | Customer guide | How to read your machine code on the licence page, request and install `console/data/licence.json`, machine binding and tolerance, hardware changes and reissue, and the honest limits of an offline check. | Yes |
 
 ## The rule
 
-A file is Apache-2.0 only when it carries `SPDX-License-Identifier: Apache-2.0`. Everything under
-`pro/` — or any file without that header — is proprietary, all rights reserved, Tico Internet LLC.
-Nothing in `pro/` may be copied into `core/` or into anything distributed publicly, and `core/`
-must stay runnable on its own.
+A file is Apache-2.0 only when it carries `SPDX-License-Identifier: Apache-2.0`. Everything else is
+governed by the Enterprise package licence — Copyright 2026 Tico Internet LLC. There is no
+proprietary code folder: `pro/` holds notes only, and `core/` never imports from it.
 
-## Run v0.7 (all twelve screens)
+## Run v1.0 (all twelve screens)
 
 Needs Python 3.10+. No third-party packages, nothing to install.
 
@@ -33,6 +41,10 @@ Opens `http://127.0.0.1:8788/`. The console reads `console/data/` when it holds 
 (`catalogue.json`); otherwise it falls back to the synthetic fixture in
 `core/tico_console/sample_data.py` and labels every screen as a synthetic fixture.
 
+Starting the console also starts the in-process **security & model watch**: one check at startup,
+then one check per interval (default every 60 minutes; configure in `console/data/watch.json`).
+The **Check now** button on Home runs the same checks immediately.
+
 Two extra commands (same folder):
 
 ```
@@ -40,7 +52,8 @@ python -m tico_console --recheck                 # re-verify every pinned model 
 python -m tico_console --verify-record FILE.json # recompute a record's HMAC-SHA256 tag
 ```
 
-Tests: `cd core` then `python -m pytest -q` (360 tests; 359 pass and one POSIX-only test is skipped on the win32 host).
+Tests: `cd core` then `python -m pytest -q` (605 tests; 604 pass and one POSIX-only test is skipped
+on the win32 host).
 
 ## Environment template (`.env.example`)
 
@@ -53,11 +66,96 @@ A provider entry in `console/data/providers.json` may also name its own token en
 (git-ignored) and set the values in your shell or launcher. `.gitignore` keeps `.env`, `.env.*`
 (except `.env.example`), `record-key.txt` and the whole `console/data/` directory out of the
 repository. Local defaults written into the git-ignored data directory: a fresh owner-held key in
-`console/data/record-key.txt` (never printed or committed) and `console/data/docsearch.json` with
-the retrieval defaults; `console/data/probe.json` is deliberately absent so runtime detection stays
-unconfigured, and `console/data/providers.json` is supplied only by the owner.
+`console/data/record-key.txt` (never printed or committed), `console/data/docsearch.json` with
+the retrieval defaults and the watch result file once a check has run; `console/data/probe.json` is
+deliberately absent so runtime detection stays unconfigured, and `console/data/providers.json`,
+`console/data/watch.json` and `console/data/advisories.json` are supplied only by the owner.
+`console/data/licence.json` is supplied by Tico (the signed offline licence for this machine) — the
+console never creates, edits or uploads it, and there is no environment variable that overrides or
+disables the licence check.
 
-## Model providers (v0.7)
+## Security & model watch (v1.0.0)
+
+A local check that runs inside the console process — scheduled and on demand — and writes its
+result to the git-ignored `console/data/watch-result.json`. Every check says plainly **what it is
+and what it is not**. Nothing is sent anywhere: no email, webhook or push, and no Tico server.
+
+- **Schedule.** `console/data/watch.json` is optional:
+  `{"version": 1, "enabled": true, "interval_minutes": 60}`. `interval_minutes` is 1–1440 (default
+  60); `enabled` defaults to true. A missing or invalid file falls back to the defaults with a
+  warning shown on Home; edits are re-read while waiting and apply without a restart. The scheduler
+  starts with the CLI (`python -m tico_console`) only; the **Check now** button runs a check
+  immediately in any mode (local data required). No separate daemon or service exists.
+- **The five checks.**
+  1. **Model file integrity** — re-runs `recheck.run_recheck`: size and streamed SHA-256 of every
+     pinned model file against `console/data/pins.json`. It is not a malware scan; it only tells
+     you whether the bytes changed since the pin was recorded.
+  2. **Load safety** — reads the header of each listed model file and reports whether the format is
+     weights-only (GGUF) or a format that can execute code when loaded (pickle, PE/ELF executable)
+     or an archive/unknown format. It is a format property read from the header only, not a
+     malware scan and not proof the file is safe.
+  3. **Runtime advisories** — compares the runtime name and version read from this machine
+     (`console/data/probe.json` entries plus `<executable> --version`, no shell) with the
+     owner-supplied list in `console/data/advisories.json`. No list → the panel says so and
+     compares nothing. It is not a live vulnerability database and fetches no advisory data; the
+     repository contains no real advisory identifiers.
+  4. **Model source status** — only when an owner-enabled `remote_catalog` provider exists: fetches
+     the catalogue model's source page (one read-only HTTPS GET via `providers.fetch_provider_json`,
+     same host, proxies disabled, redirects refused, token redacted) and reports whether the page
+     still exists and whether the licence or revision changed since the last look. It is not a
+     legal review and downloads nothing.
+  5. **Model suggestions** — only when an owner-enabled provider exists: reads the cached provider
+     catalog (refreshed read-only) and lists up to five newer entries whose size fits this
+     machine's GPU memory or system RAM and free disk, each with a plain reason. It is not a
+     download, not an install and not a recommendation: nothing is downloaded and the console keeps
+     using the model named in `console/data/runtime.json`.
+- **Providers disabled → local checks only.** With no enabled remote catalog provider, checks 4 and
+  5 report **OFF**, no network request is made, and the panel says network checks are off. An
+  unreachable source or provider is reported as a check state and never breaks the page; the last
+  good source snapshot is kept and shown.
+- **Results and notifications.** Every run stores the result — per-check state, summary, items and
+  timestamps — in `console/data/watch-result.json`. Home shows a notification per check plus one
+  for the network state, with the time of the latest check; repeat runs update the notification in
+  place and keep when it was first seen. Nothing here is sent anywhere.
+- **Layout of `console/data/advisories.json` (owner-supplied, optional).** An object with an
+  `advisories` list (a top-level list is also accepted); each entry needs `id` and `runtime`;
+  `affected_versions` is a comparator string such as `>=1.0.0 <1.2.0` (default `*`), `severity` is
+  `high` / `critical` (shown as PROBLEM) or any other value (shown as WARNING), and `summary` /
+  `fixed_in` are optional. Invalid entries are skipped and counted. Use your own advisory ids;
+  the shipped files contain placeholders only.
+
+## Licence check (v1.0.0)
+
+The console checks an **offline, machine-bound signed licence** file on this machine. No Tico server
+is contacted for it, nothing is reported, and no raw hardware identifier is stored or transmitted.
+
+- **Where the licence lives.** `console/data/licence.json` — a JSON document signed with Ed25519
+  (format `tico-console-licence/1`) naming the customer, product, version line (`1.x`),
+  perpetual flag or `expiry_date`, issue date, licence id and the machine fingerprint it is bound
+  to. The signature is verified with the issuer public key embedded in `core/tico_console/licensing.py`
+  (key id `tico-be327d0025d6`). The issuer private key is never in this repository and is refused at
+  startup if it is ever found in the data directory (`IssuerKeyLeakError`, CLI exit 2).
+- **Machine binding.** A machine code (`TICO1-…`) encodes a canonical fingerprint built from salted
+  SHA-256 component hashes: TPM 2.0 endorsement key when reachable; otherwise firmware UUID (primary
+  when present), CPU, system disk and graphics; inside a container (or when no hardware identifier is
+  available) a data-volume identity stored in `console/data/volume-id` — labelled as a **weaker
+  binding**. Tolerance: the binding kind must match; a TPM or volume anchor must match exactly; a
+  hardware fingerprint requires the primary identifier to match and allows at most one secondary to
+  differ (a missing identifier counts as different).
+- **Machine code.** The licence page (`/licence`, linked in the sidebar under **Licence**) shows the
+  licence state and, when unlicensed, the machine code with a Copy button. Send the code to Tico
+  (`contact@ticointernet.com`) to obtain the licence file; see [`LICENSING.md`](LICENSING.md).
+- **What happens unlicensed.** The console still starts and serves the licence page, the page assets
+  and the licence API (`GET /api/licence`, `POST /api/licence/check`); every other screen and API
+  route answers `403` with `error_code: "unlicensed"` and a plain reason pointing at `/licence`.
+  The check re-runs when the licence file's size or modification time changes — dropping a new
+  `licence.json` in takes effect without a restart.
+- **Honest limit.** This is a local check with no call-home. An administrator who controls the
+  machine can bypass any purely local check; the licence is a commercial term and the check exists
+  so an ordinary installation is licensed, not as remote enforcement. `licence_verifier` on
+  `create_server` is a documented test seam only and is never passed by the command line.
+
+## Model providers (v0.7, unchanged)
 
 Providers are configured only in the git-ignored `console/data/providers.json`; the shipped code
 defines no provider and `console/providers.example.json` contains placeholders only, all disabled.
@@ -78,7 +176,9 @@ nothing and chat, documents, benchmark and acceptance keep using the model named
 button) and on the **Settings — providers** screen (`#/settings`). Unreachable, timed-out,
 rate-limited, badly authenticated, redirected or malformed responses show the provider state and
 keep the last good cached list; the Models page and local list keep working. The console works
-offline and shows the cached list with its age.
+offline and shows the cached list with its age. An enabled remote catalog is also what the
+security & model watch's source-status and newer-model suggestion checks use; when no provider is
+enabled those two checks are off and the rest stay local.
 
 Bearer tokens are read at request time from the configured environment variable or file
 (environment wins when both are set) and are sent only to that provider's own host as an
@@ -122,19 +222,22 @@ console/data/runtime.json.* An owner can list `label` + `executable` entries in 
 `console/data/probe.json`; each is looked up on `PATH` (win32 hosts use `PATHEXT`) and reported as
 `label: found` / `label: not found`. Missing, unreadable, empty, malformed or invalid files fall
 back to the unconfigured wording with a short reason. The shipped package and UI carry no
-placeholder runtime names, and the sidebar footer shows the version from `/api/health`.
+placeholder runtime names, and the sidebar footer shows the version from `/api/health`. The
+security & model watch reads runtime versions from the same owner-supplied entries.
 
-**Keyed authentication, not a public signature.** The standard library cannot make public
-signatures, so check records and deployment records carry keyed authentication (HMAC-SHA256) over
-their canonical JSON when an owner-held key is configured — environment `TICO_CONSOLE_RECORD_KEY`
-or the git-ignored `console/data/record-key.txt`. The key is never printed or written into a record.
-With no key, records stay marked **UNAUTHENTICATED** and say why; anyone holding the key can produce
-a valid tag, so a matching tag does not prove who created the record.
+**Keyed authentication, not a public signature.** Check records and deployment records carry keyed
+authentication (HMAC-SHA256) over their canonical JSON when an owner-held key is configured —
+environment `TICO_CONSOLE_RECORD_KEY` or the git-ignored `console/data/record-key.txt`. This is
+unchanged in v1.0.0. The key is never printed or written into a record. With no key, records stay
+marked **UNAUTHENTICATED** and say why; anyone holding the key can produce a valid tag, so a
+matching tag does not prove who created the record. (The pure-stdlib Ed25519 implementation in
+`licensing.py` is used only to verify licence files, which are signed by Tico's issuer key.)
 
 **Re-check on demand.** `--recheck` re-verifies size and SHA-256 of every model file listed in
 `pins.json`, reports each as `match`, `changed` or `missing` (never skips), writes a timestamped
 report to `console/data/recheck.json`, prints a summary (exit 0 all match, 1 failures, 2 no pins)
-and the deployment record shows the latest re-check. There is no scheduling daemon.
+and the deployment record shows the latest re-check. The security & model watch runs the same
+re-check on its schedule inside the console process; there is no separate daemon or service.
 
 **Retrieval.** Document search ranks chunks with BM25 plus a phrase boost for adjacent query words;
 limits (`top_k`, `bm25_k1`, `bm25_b`, `phrase_boost`, `min_score`, `chunk_chars`, `max_file_bytes`,
@@ -146,14 +249,17 @@ acceptance record and in the deployment record.
 The console makes no external network calls by default. When a local runtime is configured, the
 optional `console/data/runtime.json` may point only at a loopback address (`127.0.0.1`, `::1`,
 `localhost`); any other host is refused before a connection is opened. The only other outbound
-connection is an owner-enabled remote catalog provider in `console/data/providers.json` — a
-read-only HTTPS GET with proxies disabled, redirects refused and a short timeout. Without
-`runtime.json` every runtime screen says “No runtime configured” and invents nothing. Screen 1 is
-the live read-only machine probe; screens 4 (check record), 5 (install verification) and 6
-(deployment record) are computed from the actual file on disk and the expected-hash pins in
-`console/data/pins.json`; Home reads `console/data/feed.json` or shows an explicit “no feed
-configured” state; Chat, Document search, Speed measurement and the Acceptance test talk only to
-the configured loopback runtime and write results into the deployment record; Settings shows the
-owner-configured providers and cached catalog state. Layout, schemas and how to supply real data
-are in [`core/README.md`](core/README.md). Version history is in [`CHANGELOG.md`](CHANGELOG.md).
-Product and licence design in `../services/PRODUCT-SUGGESTION.md` §5.
+connection is an owner-enabled remote catalog provider in `console/data/providers.json` —
+read-only HTTPS GETs with proxies disabled, redirects refused and a short timeout (the catalog
+and, for the watch, a model source page on the same provider host). With no provider enabled the
+watch runs local checks only and the panel says network checks are off. Without `runtime.json`
+every runtime screen says “No runtime configured” and invents nothing. Screen 1 is the live
+read-only machine probe; screens 4 (check record), 5 (install verification) and 6 (deployment
+record) are computed from the actual file on disk and the expected-hash pins in
+`console/data/pins.json`; Home shows local status, the security & model watch panel and local
+notifications from `console/data/watch-result.json` (or an explicit “No watch result yet” state);
+Chat, Document search, Speed measurement and the Acceptance test talk only to the configured
+loopback runtime and write results into the deployment record; Settings shows the owner-configured
+providers and cached catalog state. Layout, schemas and how to supply real data are in
+[`core/README.md`](core/README.md). Version history is in [`CHANGELOG.md`](CHANGELOG.md). Enterprise
+licence terms are in [`LICENSE-EULA.md`](LICENSE-EULA.md).

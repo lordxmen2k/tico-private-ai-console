@@ -14,6 +14,7 @@ import pytest
 
 from tico_console import docsearch, localdata, runtime, runtime_jobs
 from tico_console.server import create_server
+from licence_testkit import licensed_verifier
 from fake_runtime import FakeRuntime, DEFAULT_ANSWER
 from test_localdata import make_data_dir, machine, sha256, MODEL_BYTES
 
@@ -570,7 +571,7 @@ def test_deployment_record_without_runs_stays_not_measured_not_run(tmp_path, fak
 
 @contextlib.contextmanager
 def running_server(data_dir):
-    httpd = create_server(port=0, probe_fn=machine, data_dir=str(data_dir))
+    httpd = create_server(port=0, probe_fn=machine, data_dir=str(data_dir), licence_verifier=licensed_verifier())
     host, port = httpd.server_address
     thread = threading.Thread(
         target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True

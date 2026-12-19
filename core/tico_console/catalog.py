@@ -510,22 +510,19 @@ def deployment_record(model_id: str | None, need: str | None,
             "note": "Sample acceptance result — no real test was run.",
             "sample": True,
         },
-        "plan": copy.deepcopy(sample_data.PLAN),
-        "renewal_items": list(base["renewal_items"]),
-        "stop_note": base["stop_note"],
+        "package": copy.deepcopy(sample_data.PACKAGE),
         "installed_by": base["installed_by"],
         "accepted_by": base["accepted_by"],
-        "support_days": base["support_days"],
-        "next_check": base["next_check"],
+        "next_check": None,
         "authentication": recordauth.sample_authentication("deployment"),
     }
 
 
 # --------------------------------------------------------------------------- #
-# Home / feed (step 7)
+# Home — local status + watch (step 7)
 # --------------------------------------------------------------------------- #
 
-def feed(model_id: str | None, machine: dict | None,
+def home(model_id: str | None, machine: dict | None,
          context_tokens=None, need: str | None = None) -> dict | None:
     if model_id is None:
         model = _model(DEFAULT_MODEL_ID)
@@ -539,8 +536,8 @@ def feed(model_id: str | None, machine: dict | None,
     fit = fit_model(model, machine, context)
     summary = machine_summary(machine)
     record = sample_data.CHECK_RECORDS[model["id"]]
-    plan = sample_data.PLAN
-    base = sample_data.FEED
+    package = sample_data.PACKAGE
+    spark = sample_data.HOME_SPARKLINE
 
     decode = fit["est_decode_tps"] or round(float(model["ref_decode_tps"]), 1)
     prompt = round(decode * 7.05, 1)
@@ -552,9 +549,23 @@ def feed(model_id: str | None, machine: dict | None,
         else "not reported"
     )
 
+    items = []
+    for index, raw in enumerate(copy.deepcopy(sample_data.WATCH_NOTIFICATIONS)):
+        items.append({
+            "id": raw.get("key") or f"notification-{index}",
+            "kind": raw.get("category") or "watch",
+            "pill": {"ok": "ok", "warn": "warn", "bad": "bad"}.get(raw.get("level"), "acc"),
+            "label": str(raw.get("level") or "info").upper(),
+            "title": raw.get("title") or "",
+            "body": raw.get("body") or "",
+            "at_label": raw.get("at_label"),
+            "action": None,
+            "action_route": None,
+            "sample": True,
+        })
+
     return {
         **fixture_fields(),
-        "feed_configured": True,
         "empty_state": None,
         "installed": {
             "model_id": model["id"],
@@ -577,17 +588,17 @@ def feed(model_id: str | None, machine: dict | None,
                 "sub": f"{_fmt_number(decode)} t/s decode · {_fmt_number(prompt)} t/s prompt (sample)",
             },
             {
-                "label": "Requests that left this machine",
-                "value": "0",
-                "sub": "the console makes no outbound network calls",
+                "label": "Network checks",
+                "value": "Off (sample)",
+                "sub": "fixture mode checks no remote source — nothing is sent anywhere",
             },
             {
-                "label": "Licence",
-                "value": f"{plan['tier']} · renews {plan['renews']}",
-                "sub": plan["status"],
+                "label": "Package",
+                "value": f"{package['edition']} · {package['updates']}",
+                "sub": f"{package['expires_label']} · self-contained (sample)",
             },
         ],
-        "items": copy.deepcopy(base["items"]),
+        "items": items,
         "machine": {
             **summary,
             "disk_label": disk_label,
@@ -597,16 +608,13 @@ def feed(model_id: str | None, machine: dict | None,
             "model_loaded": "2 h 14 min (sample)",
             "installed_label": "18 Dec 2026 (sample) · record DR-SAMPLE-0000",
         },
-        "sparkline_points": base["sparkline_points"],
-        "sparkline_caption": base["sparkline_caption"],
+        "sparkline_points": spark["sparkline_points"],
+        "sparkline_caption": spark["sparkline_caption"],
         "sparkline_today": f"{_fmt_number(decode)} t/s today (sample)",
-        "next_feed": base["next_feed"],
-        "blocked_installed": base["blocked_installed"],
         "verified_models": len(sample_data.MODELS),
         "footer": (
-            "Next weekly feed: " + base["next_feed"] + " · " +
-            str(len(sample_data.MODELS)) + " sample models · " +
-            str(base["blocked_installed"]) + " blocked models installed"
+            "Self-contained package (sample) · nothing expires · " +
+            str(len(sample_data.MODELS)) + " sample models · network checks off"
         ),
         "need": need_id,
         "context_tokens": context,

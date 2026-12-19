@@ -10,7 +10,7 @@ import os
 import threading
 import webbrowser
 
-from . import __version__, localdata, recordauth, recheck, runtime
+from . import __version__, licensing, localdata, recordauth, recheck, runtime
 from .server import DEFAULT_PORT, HOST, create_server
 
 
@@ -64,13 +64,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="tico_console",
         description=(
-            "Tico Private AI Console — local web console. "
-            "Live machine check, optional owner-configured model providers (disabled by "
-            "default; read-only HTTPS catalogs cached under console/data), real local file "
-            "verification against console/data, keyed authentication of check and deployment "
-            "records (HMAC-SHA256, not a public signature), on-demand re-check of every pinned "
-            "model file, loopback-runtime chat, BM25 + phrase-boost document search with "
-            "citation enforcement, speed measurement and the three-question acceptance test "
+            "Tico Private AI Console — self-contained local web console (Enterprise "
+            "package, 1.x updates included, nothing expires within the purchased "
+            "version line, no Tico server dependency). The licence is an offline "
+            "signed file bound to this machine (Ed25519, verified without network; "
+            "unlicensed: licence page only). Live machine check, optional "
+            "owner-configured model providers (disabled by default; read-only HTTPS "
+            "catalogs cached under console/data), real local file verification "
+            "against console/data, keyed "
+            "authentication of check and deployment records (HMAC-SHA256, not a public "
+            "signature), on-demand re-check of every pinned model file, the scheduled "
+            "local security & model watch (integrity, load safety, owner-supplied "
+            "runtime advisories, and — only when a provider is enabled — model source "
+            "status and newer-model suggestions; nothing is sent anywhere), "
+            "loopback-runtime chat, BM25 + phrase-boost document search with citation "
+            "enforcement, speed measurement and the three-question acceptance test "
             "(all runtime features need console/data/runtime.json), and a labelled "
             "synthetic fixture when no local data directory exists."
         ),
@@ -116,7 +124,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify_record:
         return _run_verify_record_command(data_dir, args.verify_record)
 
-    httpd = create_server(port=args.port, host=args.host, verbose=args.verbose, data_dir=data_dir)
+    try:
+        httpd = create_server(port=args.port, host=args.host, verbose=args.verbose, data_dir=data_dir, watch_scheduler=True)
+    except licensing.IssuerKeyLeakError as error:
+        print(str(error))
+        return 2
     host, port = httpd.server_address[0], httpd.server_address[1]
     url = f"http://{host}:{port}/"
     print(f"Tico Private AI Console {__version__}")

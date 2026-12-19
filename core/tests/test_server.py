@@ -9,6 +9,7 @@ import pytest
 
 from tico_console import __version__, probe
 from tico_console.server import create_server
+from licence_testkit import licensed_verifier
 
 FAKE_MACHINE = {
     "captured_at": "2026-12-18T13:00:00-05:00",
@@ -43,7 +44,7 @@ class _FakeProbe:
 def live_server(tmp_path_factory):
     empty_data = tmp_path_factory.mktemp("empty-data")  # no catalogue.json -> fixture mode
     fake_probe = _FakeProbe()
-    httpd = create_server(port=0, probe_fn=fake_probe, data_dir=str(empty_data))
+    httpd = create_server(port=0, probe_fn=fake_probe, data_dir=str(empty_data), licence_verifier=licensed_verifier())
     host, port = httpd.server_address
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -190,8 +191,10 @@ def test_needs_endpoint_is_fixture_labelled(live_server):
     assert "SAMPLE DATA" in payload["notice"]
     assert [n["id"] for n in payload["needs"]] == ["chat", "documents", "fine_tune"]
     assert payload["context"]["default"] == 8000
-    assert payload["plan"]["sample"] is True
-    assert payload["plan"]["price_usd_month"] == 199
+    assert payload["package"]["sample"] is True
+    assert payload["package"]["edition"] == "Enterprise"
+    assert payload["package"]["expires"] is None
+    assert "plan" not in payload
 
 
 def test_catalog_endpoint_computes_fit_for_this_machine(live_server):
@@ -286,26 +289,62 @@ def test_deployment_endpoint_is_fixture_and_uses_machine(live_server):
     assert payload["measured"]["sample"] is True
     assert payload["machine"]["gpu_name"] == "RenderGPU RX 4070 SUPER"
     assert payload["acceptance"]["sample"] is True
-    assert payload["plan"]["sample"] is True
+    assert payload["package"]["sample"] is True
+    assert payload["package"]["expires"] is None
+    assert "plan" not in payload
     status, _, payload = _get_json(
         live_server["base"] + "/api/deployment?model=nope&need=documents"
     )
     assert status == 404 and payload == {"error": "not_found"}
 
 
-def test_feed_endpoint_is_fixture(live_server):
-    status, _, payload = _get_json(live_server["base"] + "/api/feed?context=8000")
+def test_home_endpoint_is_fixture_with_sample_watch(live_server):
+    status, _, payload = _get_json(live_server["base"] + "/api/home?context=8000")
     assert status == 200
     assert payload["sample"] is True
     assert payload["data_source"] == "fixture"
     assert payload["installed"]["sample"] is True
     assert all(item["sample"] is True for item in payload["items"])
-    assert payload["stats"][2]["value"] == "0"
-    assert "SAMPLE LICENCE" in payload["stats"][3]["sub"]
+    assert payload["stats"][2]["label"] == "Network checks"
+    assert "Off" in payload["stats"][2]["value"]
+    assert payload["stats"][3]["label"] == "Package"
+    assert "1.x updates included" in payload["stats"][3]["value"]
+    assert "Nothing expires" in payload["stats"][3]["sub"]
+    watch_payload = payload["watch"]
+    assert watch_payload["sample"] is True
+    assert watch_payload["network_checks"] == "off"
+    assert "Network checks are off" in watch_payload["network_message"]
+    assert set(watch_payload["result"]["checks"]) == {
+        "integrity", "load_safety", "advisories", "source_status", "suggestions"
+    }
+    assert all(check["sample"] is True for check in watch_payload["result"]["checks"].values())
+    assert watch_payload["result"]["checks"]["source_status"]["state"] == "off"
+    assert watch_payload["result"]["checks"]["suggestions"]["state"] == "off"
+    assert watch_payload["scheduler"]["active"] is False
     status, _, payload = _get_json(
-        live_server["base"] + "/api/feed?model=does-not-exist"
+        live_server["base"] + "/api/home?model=does-not-exist"
     )
     assert status == 404 and payload == {"error": "not_found"}
+
+
+def test_watch_endpoint_is_fixture_and_check_now_is_refused(live_server):
+    status, _, payload = _get_json(live_server["base"] + "/api/watch")
+    assert status == 200
+    assert payload["sample"] is True
+    assert payload["data_source"] == "fixture"
+    assert payload["network_checks"] == "off"
+    assert payload["checked_at"] is None
+    assert payload["result"]["checked_at_label"] == "not run (sample)"
+    assert payload["config"]["enabled"] is False
+    request = urllib.request.Request(
+        live_server["base"] + "/api/watch/check", data=b"{}", method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=5)
+    assert error.value.code == 409
+    body = json.loads(error.value.read())
+    assert body["error_code"] == "fixture_mode"
 
 
 def test_index_has_all_seven_screens_and_source_banners(live_server):
@@ -325,16 +364,18 @@ def test_static_script_mentions_endpoints_and_sources(live_server):
     assert status == 200
     text = body.decode("utf-8")
     for endpoint in ("/api/needs", "/api/catalog", "/api/check-record",
-                     "/api/install", "/api/deployment", "/api/feed"):
+                     "/api/install", "/api/deployment", "/api/home",
+                     "/api/watch", "/api/watch/check"):
         assert endpoint in text, endpoint
     for label in ("SYNTHETIC FIXTURE", "REAL LOCAL DATA", "LIVE PROBE"):
         assert label in text, label
-    assert "Sample licence — demo only" in text
+    assert "Check now" in text
+    assert "renderWatch" in text and "Security & model watch" in text
 
 
 def test_machine_and_catalog_probe_counts_are_separate(live_server):
     before = live_server["probe"].calls
     _get(live_server["base"] + "/api/machine")
-    _get(live_server["base"] + "/api/feed")
+    _get(live_server["base"] + "/api/home")
     _get(live_server["base"] + "/api/check-record?model=kestrel-3.5-9b")
     assert live_server["probe"].calls == before + 3

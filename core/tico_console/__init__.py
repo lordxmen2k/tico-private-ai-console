@@ -1,18 +1,31 @@
 # Copyright 2026 Tico Internet LLC
 # SPDX-License-Identifier: Apache-2.0
-"""Tico Private AI Console — local verification and deployment console.
+"""Tico Private AI Console — self-contained local verification and deployment console.
 
-The console works against a git-ignored local data directory (``console/data``):
-catalogue, expected-hash pins, model files and an optional feed file. Check
-records, install verification and the deployment record are computed from the
-actual file on disk. Records carry keyed authentication (HMAC-SHA256), not a
-public signature: with a record key (environment ``TICO_CONSOLE_RECORD_KEY`` or
+One self-contained Enterprise package (v1.x). Nothing expires within the
+purchased version line, and no Tico server is needed for any feature. The
+licence is an offline signed file bound to this machine (Ed25519 signature,
+salted machine fingerprint, version line and expiry; see ``licensing.py`` and
+``licensing`` verification in ``server.py``); an unlicensed console serves only
+the licence page and its API, with a plain reason. The console works against a
+git-ignored local data directory (``console/data``): catalogue, expected-hash
+pins, model files and optional watch configuration. Check records, install
+verification and the deployment record are computed from the actual file on
+disk. Records carry keyed authentication (HMAC-SHA256), not a public signature:
+with a record key (environment ``TICO_CONSOLE_RECORD_KEY`` or
 ``console/data/record-key.txt``) the record carries a tag over its canonical
 content, otherwise it stays UNAUTHENTICATED and says why. ``python -m tico_console
 --recheck`` re-verifies every pinned model file and writes ``recheck.json``;
-``--verify-record FILE`` recomputes a record's tag. When an operator also creates
-``runtime.json`` pointing at a loopback runtime (127.0.0.1, ::1 or localhost
-only), chat, BM25 + phrase-boost document search (limits in
+``--verify-record FILE`` recomputes a record's tag. The security & model watch
+(``watch.py``) runs on a schedule inside the server (default hourly, configured
+in ``console/data/watch.json``) and on demand: model file integrity, load-safety
+format check, runtime advisories against an owner-supplied list
+(``console/data/advisories.json``), and — only when an owner enables a
+``remote_catalog`` provider in ``console/data/providers.json`` — model source
+status and newer-model suggestions. Results are stored locally in
+``console/data/watch-result.json``; nothing is sent anywhere. When an operator
+also creates ``runtime.json`` pointing at a loopback runtime (127.0.0.1, ::1 or
+localhost only), chat, BM25 + phrase-boost document search (limits in
 ``console/data/docsearch.json``), speed measurement and the three-question
 acceptance test work locally and write their results into the deployment record;
 otherwise every affected screen says "No runtime configured". When no local data
@@ -23,8 +36,8 @@ unconfigured by default: no runtime claim is made unless the owner supplies
 providers are configured only in the git-ignored ``console/data/providers.json``:
 no provider is enabled by default, so no outbound request is made until an owner
 enables one; enabled remote catalogs are read-only HTTPS GETs cached under
-``console/data`` with bearer tokens read at runtime and never returned. See
-README.md in this folder.
+``console/data`` with bearer tokens read at runtime and never returned. Model
+downloads are never made. See README.md in this folder.
 """
 
-__version__ = "0.7.0"
+__version__ = "1.0.0"

@@ -3,7 +3,7 @@
 """tico_console.sample_data — the synthetic FIXTURE for the console screens.
 
 EVERYTHING in this module is placeholder sample content for the no-local-data
-fallback. Nothing here is a real model feed, check record, licence, advisory,
+fallback. Nothing here is a real model, check record, licence, advisory,
 installation, measurement or client. All fixture content lives in this one file
 and is labelled SAMPLE / synthetic fixture on every screen that reads it.
 
@@ -16,13 +16,12 @@ from __future__ import annotations
 SAMPLE = True
 SAMPLE_TAG = "SAMPLE"
 SAMPLE_NOTICE = (
-    "SAMPLE DATA — synthetic fixture for the console screens. No real model feed, "
+    "SAMPLE DATA — synthetic fixture for the console screens. No real model, "
     "check record, licence, advisory or measurement is represented."
 )
-SAMPLE_LICENCE_NOTE = "SAMPLE LICENCE — demo only; no licence file exists."
 
 # --------------------------------------------------------------------------- #
-# Client + plan (fictional, sample)
+# Client + package (fictional, sample)
 # --------------------------------------------------------------------------- #
 
 CLIENT = {
@@ -31,15 +30,17 @@ CLIENT = {
     "sample": True,
 }
 
-PLAN = {
-    "tier": "PRO",
-    "label": "Pro — 3 seats (sample)",
-    "price_usd_month": 199,
-    "price_usd_year": 1990,
-    "renews": "18 Dec 2027",
-    "seats": 3,
-    "status": SAMPLE_LICENCE_NOTE,
-    "verified_offline": True,  # design intent only — no licence gate is built
+PACKAGE = {
+    "label": "Enterprise package — self-contained (sample)",
+    "edition": "Enterprise",
+    "updates": "1.x updates included",
+    "expires": None,
+    "expires_label": "Nothing expires",
+    "server_dependency": "No Tico server — the console runs entirely on this machine",
+    "licence_enforcement": (
+        "Offline machine-bound licence — the signed licence file is verified "
+        "on this machine with no Tico server"
+    ),
     "sample": True,
 }
 
@@ -248,12 +249,13 @@ def _build_check_record(model: dict) -> dict:
         "licence": f"{model['licence']} — {model['licence_note']}",
         "licence_name": model["licence"],
         "checked_at": "18 Dec 2026 12:40 (sample)",
-        "recheck": "weekly against the sample feed",
+        "recheck": "re-checked on demand and by the local security & model watch (sample)",
         "attached_to": "deployment record DR-SAMPLE-0000 once the install passes (sample)",
         "note": (
             "A check record is evidence, not a guarantee. It says what was inspected, "
-            "when, and exactly which bytes were hashed — and it is re-checked every "
-            "week against the feed. (Sample record — not a real verification.)"
+            "when, and exactly which bytes were hashed — and it is re-checked on "
+            "demand and by the local watch on this machine. (Sample record — not a "
+            "real verification.)"
         ),
         "checks": [
             {
@@ -373,87 +375,59 @@ DEPLOYMENT = {
     "rollback": "snapshot S-0000 saved — one-click restore (sample)",
     "installed_by": "Tico Internet LLC — 18 Dec 2026 (sample)",
     "accepted_by": "Northwind Trading Co. (sample) — signed in the console (sample)",
-    "support_days": 30,
-    "next_check": "25 Dec 2026 (sample)",
-    "renewal_items": [
-        "Verified model feed, refreshed weekly (sample)",
-        "Security advisories within 24 h (sample)",
-        "Guided runtime updates, rollback ready (sample)",
-        "Email support, 48 h response (sample)",
-    ],
-    "stop_note": (
-        "If you stop: the model above keeps working on this machine. The feed, "
-        "advisories, updates and support stop after a 30-day grace period. "
-        "(Sample — no licence or subscription exists.)"
-    ),
     "sample": True,
 }
 
 # --------------------------------------------------------------------------- #
-# Home / feed (sample)
+# Home / local watch notifications (sample)
 # --------------------------------------------------------------------------- #
 
-FEED = {
-    "items": [
-        {
-            "id": "new-model",
-            "kind": "new",
-            "pill": "acc",
-            "label": "NEW IN FEED",
-            "title": "Kestrel 3.5 4B · Q4_K_M — 2.6 GB",
-            "body": (
-                "Fits a 6 GB+ GPU. Verified 18 Dec (sample) — source pinned, format "
-                "GGUF, scanners clean, Apache-2.0."
-            ),
-            "action": "Review",
-            "action_route": "#/models",
-            "sample": True,
-        },
-        {
-            "id": "advisory",
-            "kind": "advisory",
-            "pill": "warn",
-            "label": "ADVISORY",
-            "title": "3 uploads blocked this week — none installed here (sample)",
-            "body": (
-                "Two carried pickle files, one had no pinned commit. Your installed "
-                "model re-checked: unchanged. (Sample advisory.)"
-            ),
-            "action": "View record",
-            "action_route": "#/check-record",
-            "sample": True,
-        },
-        {
-            "id": "runtime-update",
-            "kind": "update",
-            "pill": "acc",
-            "label": "UPDATE",
-            "title": "Runtime update available (sample)",
-            "body": (
-                "Tested against your model on this GPU (sample). Rollback snapshot "
-                "S-0000 is ready before anything changes."
-            ),
-            "action": "Install",
-            "action_route": None,
-            "sample": True,
-        },
-        {
-            "id": "recheck",
-            "kind": "recheck",
-            "pill": "ok",
-            "label": "RE-CHECK PASSED",
-            "title": "Installed model unchanged since 18 Dec (sample)",
-            "body": (
-                "Hash still sample-3d61…c9e2 · 7 of 7 checks hold · next check 25 Dec. (Sample.)"
-            ),
-            "action": None,
-            "action_route": None,
-            "sample": True,
-        },
-    ],
+WATCH_NOTIFICATIONS = [
+    {
+        "key": "check-integrity",
+        "at": None,
+        "at_label": "18 Dec 2026, 12:40 (sample)",
+        "first_seen_at": None,
+        "level": "ok",
+        "category": "integrity",
+        "title": "Model file integrity — OK (sample)",
+        "body": (
+            "2 of 2 pinned model files match their SHA-256 pins (sample). "
+            "No local file was hashed — this is fixture content."
+        ),
+        "sample": True,
+    },
+    {
+        "key": "check-network",
+        "at": None,
+        "at_label": "18 Dec 2026, 12:40 (sample)",
+        "first_seen_at": None,
+        "level": "info",
+        "category": "network",
+        "title": "Network checks are off (sample)",
+        "body": (
+            "No remote catalog provider is enabled — the watch runs local checks only "
+            "and nothing is sent anywhere."
+        ),
+        "sample": True,
+    },
+    {
+        "key": "check-advisories",
+        "at": None,
+        "at_label": "18 Dec 2026, 12:40 (sample)",
+        "first_seen_at": None,
+        "level": "info",
+        "category": "advisory",
+        "title": "Runtime advisories — not configured (sample)",
+        "body": (
+            "No advisory list is configured — no comparison was made. "
+            "The owner supplies console/data/advisories.json."
+        ),
+        "sample": True,
+    },
+]
+
+HOME_SPARKLINE = {
     "sparkline_points": "8,34 58,30.4 108,27.2 158,23.6 208,25.2 258,19.2 308,26",
     "sparkline_caption": "Decode speed, last 7 days (sample)",
-    "next_feed": "25 Dec 2026 (sample)",
-    "blocked_installed": 0,
-    "sample": True,
 }

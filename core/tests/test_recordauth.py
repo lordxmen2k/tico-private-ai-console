@@ -15,6 +15,7 @@ import pytest
 from tico_console import catalog, localdata, recordauth, runtime_jobs
 from tico_console.__main__ import main
 from tico_console.server import create_server
+from licence_testkit import licensed_verifier
 from test_localdata import make_data_dir, machine, sha256, MODEL_BYTES
 
 FILE_KEY = "owner-file-key-0123456789"
@@ -33,7 +34,7 @@ def no_env_key(monkeypatch):
 
 @contextlib.contextmanager
 def running_server(data_dir):
-    httpd = create_server(port=0, probe_fn=machine, data_dir=str(data_dir))
+    httpd = create_server(port=0, probe_fn=machine, data_dir=str(data_dir), licence_verifier=licensed_verifier())
     host, port = httpd.server_address
     thread = threading.Thread(
         target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True

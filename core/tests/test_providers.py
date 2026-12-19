@@ -14,6 +14,7 @@ import pytest
 
 from tico_console import providers
 from tico_console.server import create_server
+from licence_testkit import licensed_verifier
 
 TOKEN = "synth-token-ABCDEF1234567890"
 ENV_NAME = "TICO_TEST_PROVIDER_TOKEN"
@@ -685,7 +686,7 @@ def _make_local_data(tmp_path, entries):
 
 class _Server:
     def __init__(self, data_dir):
-        self.httpd = create_server(port=0, probe_fn=_machine, data_dir=str(data_dir))
+        self.httpd = create_server(port=0, probe_fn=_machine, data_dir=str(data_dir), licence_verifier=licensed_verifier())
         host, port = self.httpd.server_address
         self.base = f"http://{host}:{port}"
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)

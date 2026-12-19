@@ -6,13 +6,16 @@ The data directory (default ``console/data``, override with ``--data-dir`` or
 ``$TICO_CONSOLE_DATA_DIR``) is never committed. Layout::
 
     console/data/
-      catalogue.json     model catalogue: id, name, licence, file, fit specs
+      catalogue.json     model catalogue: id, name, licence, file, fit specs,
+                         optional released_at and source (provider, path)
       pins.json          expected-hash pins: {"pins": {"<model id>": {"sha256": "<hex>", "size_bytes": <int>}}}
-      feed.json          optional feed: {"items": [...], "next_check": "..."}
       record-key.txt     optional owner-held key for keyed authentication (HMAC-SHA256)
       recheck.json       latest ``--recheck`` report (run time, per-model result)
       docsearch.json     optional retrieval limits (top_k, bm25_k1, bm25_b, phrase_boost, min_score, ...)
       models/<file>      the model files the catalogue points at
+      watch.json         optional security & model watch configuration
+      advisories.json    optional owner-supplied runtime advisory list
+      watch-result.json  latest watch result, notifications and last-look state
 
 Everything here computes from the actual files on disk: size, streamed
 SHA-256, format sniffing from the file header, and real timestamps. A check
@@ -40,7 +43,7 @@ from .probe import runtime_detection_from_machine, scope_from_machine
 DATA_DIR_ENV = "TICO_CONSOLE_DATA_DIR"
 CATALOGUE_FILE = "catalogue.json"
 PINS_FILE = "pins.json"
-FEED_FILE = "feed.json"
+WATCH_RESULT_FILE = "watch-result.json"
 BENCHMARK_FILE = "benchmark.json"
 ACCEPTANCE_FILE = "acceptance.json"
 RECHECK_FILE = "recheck.json"
@@ -51,14 +54,17 @@ LOCAL_NOTICE = (
     "console/data directory on this machine."
 )
 
-LOCAL_PLAN = {
-    "tier": "LOCAL",
-    "label": "Local build — no plan configured",
-    "price_usd_month": None,
-    "price_usd_year": None,
-    "renews": None,
-    "seats": None,
-    "status": "No licence or subscription exists in local mode",
+LOCAL_PACKAGE = {
+    "label": "Enterprise package — self-contained",
+    "edition": "Enterprise",
+    "updates": "1.x updates included",
+    "expires": None,
+    "expires_label": "Nothing expires",
+    "server_dependency": "No Tico server — the console runs entirely on this machine",
+    "licence_enforcement": (
+        "Offline machine-bound licence — the signed licence file is verified "
+        "on this machine with no Tico server"
+    ),
     "sample": False,
 }
 
@@ -136,6 +142,25 @@ def load_catalogue(data_dir: str) -> tuple[list[dict] | None, str | None]:
         needs = raw.get("needs")
         if not isinstance(needs, list) or not needs:
             needs = ["chat", "documents"]
+        released_at = raw.get("released_at")
+        released_at = str(released_at).strip() if isinstance(released_at, str) and released_at.strip() else None
+        raw_source = raw.get("source")
+        source = None
+        if isinstance(raw_source, dict):
+            provider_label = raw_source.get("provider")
+            source_path = raw_source.get("path")
+            if (isinstance(provider_label, str) and provider_label.strip()
+                    and isinstance(source_path, str) and source_path.strip()):
+                raw_model_id = raw_source.get("model_id")
+                source = {
+                    "provider": provider_label.strip(),
+                    "path": source_path.strip(),
+                    "model_id": (
+                        raw_model_id.strip()
+                        if isinstance(raw_model_id, str) and raw_model_id.strip()
+                        else model_id
+                    ),
+                }
         models.append({
             "id": model_id,
             "name": name,
@@ -155,6 +180,8 @@ def load_catalogue(data_dir: str) -> tuple[list[dict] | None, str | None]:
             "ref_decode_tps": _num(raw.get("ref_decode_tps"), 10.0),
             "ref_vram_gb": _num(raw.get("ref_vram_gb"), 12.0),
             "check_record_id": str(raw.get("check_record_id") or f"CR-LOCAL-{model_id}"),
+            "released_at": released_at,
+            "source": source,
             "sample": False,
         })
     if not models:
@@ -183,18 +210,6 @@ def load_pins(data_dir: str) -> tuple[dict | None, str | None]:
                 "size_bytes": size if isinstance(size, int) and size >= 0 else None,
             }
     return pins, None
-
-
-def load_feed(data_dir: str) -> tuple[dict | None, str | None]:
-    path = os.path.join(data_dir, FEED_FILE)
-    if not os.path.isfile(path):
-        return None, None
-    obj, error = _load_json(path, FEED_FILE)
-    if error:
-        return None, error
-    if not isinstance(obj, dict) or not isinstance(obj.get("items"), list):
-        return None, "feed.json must contain an object with an 'items' list"
-    return obj, None
 
 
 def _model_by_id(models: list[dict] | None, model_id: str | None) -> dict | None:
@@ -470,12 +485,11 @@ def _local_fields(extra_label: str | None = None) -> dict:
 
 
 def needs_payload(data_dir: str) -> dict:
-    plan = copy.deepcopy(LOCAL_PLAN)
     return {
         **_local_fields("options are static product copy"),
         "needs": catalog.needs(),
         "context": catalog.context_spec(),
-        "plan": plan,
+        "package": copy.deepcopy(LOCAL_PACKAGE),
         "client": {"name": "This machine", "machine_id": "", "sample": False},
     }
 
@@ -823,6 +837,44 @@ def _recheck_section(data_dir: str) -> dict:
     }
 
 
+def _watch_next_check(data_dir: str) -> str | None:
+    """Next scheduled watch check label from the latest watch result, if any."""
+    path = os.path.join(data_dir, WATCH_RESULT_FILE)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    label = doc.get("next_check_at_label")
+    if isinstance(label, str) and label.strip():
+        return label.strip()
+    return None
+
+
+def _providers_network_state(data_dir: str) -> tuple[bool, str | None]:
+    """Whether an owner-enabled remote catalog provider can make network checks."""
+    path = os.path.join(data_dir, "providers.json")
+    if not os.path.isfile(path):
+        return False, None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False, "console/data/providers.json could not be read"
+    raw = doc.get("providers") if isinstance(doc, dict) else doc
+    if not isinstance(raw, list):
+        return False, "console/data/providers.json is not a valid provider list"
+    for entry in raw:
+        if (isinstance(entry, dict) and entry.get("enabled") is True
+                and entry.get("kind") == "remote_catalog"):
+            return True, None
+    return False, None
+
+
 def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
                        machine: dict | None, context_tokens=None,
                        file_arg: str | None = None,
@@ -870,8 +922,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
             "recheck": _recheck_section(data_dir),
         }
 
-    feed, _feed_error = load_feed(data_dir)
-    next_check = feed.get("next_check") if isinstance(feed, dict) else None
+    next_check = _watch_next_check(data_dir)
     now, _iso, label = _stamp()
     record_id = f"DR-LOCAL-{now:%Y%m%d}-{ver['sha256'][:8]}"
     assessment = assess(machine or {})
@@ -1072,27 +1123,22 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
         "recheck": _recheck_section(data_dir),
         "rollback": "Not created — nothing on this machine was changed",
         "acceptance": acceptance,
-        "plan": copy.deepcopy(LOCAL_PLAN),
-        "renewal_items": [],
-        "stop_note": (
-            "Nothing to stop — the verified model file stays on this machine. "
-            "No subscription exists in local mode."
-        ),
+        "package": copy.deepcopy(LOCAL_PACKAGE),
         "installed_by": (
             f"Local console on {summary['hostname'] or 'this machine'} — {label}"
         ),
         "accepted_by": "Unsigned — no acceptance signature exists",
-        "support_days": None,
         "next_check": next_check,
     }
     return recordauth.apply_authentication(record, data_dir, "deployment")
 
 
-def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
-                 context_tokens=None, need: str | None = None) -> dict | None:
+def home_payload(data_dir: str, model_id: str | None, machine: dict | None,
+                 context_tokens=None, need: str | None = None,
+                 watch: dict | None = None) -> dict | None:
+    """Home payload for local mode: local status from this machine plus watch results."""
     models, cat_error = load_catalogue(data_dir)
     pins, pin_error = load_pins(data_dir)
-    feed, feed_error = load_feed(data_dir)
     need_id = catalog.normalise_need(need)
     context = catalog.clamp_context(context_tokens)
     summary = catalog.machine_summary(machine)
@@ -1102,6 +1148,7 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
         if cfg["configured"]
         else (cfg["notice"] or "No runtime configured.")
     )
+    network_on, network_error = _providers_network_state(data_dir)
 
     model = None
     if model_id is not None:
@@ -1130,8 +1177,6 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
             "loaded": runtime_note,
             "sample": False,
         }
-        licence_value = model["licence"]
-        licence_sub = model.get("licence_note") or "from console/data/catalogue.json"
     else:
         title = "No local model in catalogue"
         state_sub = "catalogue empty"
@@ -1144,10 +1189,21 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
             "loaded": runtime_note,
             "sample": False,
         }
-        licence_value = "—"
-        licence_sub = "catalogue empty"
 
     vram = summary["vram_gb"]
+    package = LOCAL_PACKAGE
+    if network_on:
+        network_value = "On — read-only catalog checks"
+        network_sub = (
+            "checks the enabled provider's read-only catalog and model source page; "
+            "nothing is uploaded or sent anywhere"
+        )
+    else:
+        network_value = "Off — local checks only"
+        network_sub = (
+            network_error
+            or "no remote catalog provider is enabled — nothing leaves this machine"
+        )
     stats = [
         {
             "label": "Model on this machine",
@@ -1160,49 +1216,56 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
             "sub": "live usage not measured by the console",
         },
         {
-            "label": "Requests that left this machine",
-            "value": "0",
-            "sub": "the console makes no outbound network calls",
+            "label": "Network checks",
+            "value": network_value,
+            "sub": network_sub,
         },
         {
-            "label": "Licence",
-            "value": licence_value,
-            "sub": licence_sub,
+            "label": "Package",
+            "value": f"{package['edition']} · {package['updates']}",
+            "sub": f"{package['expires_label']} · self-contained",
         },
     ]
 
-    feed_configured = feed is not None
+    watch = watch if isinstance(watch, dict) else None
+    raw_notifications = watch.get("notifications") if watch else None
     items: list[dict] = []
-    if feed_configured:
-        for index, raw in enumerate(feed.get("items") or [], start=1):
-            if not isinstance(raw, dict):
-                continue
-            items.append({
-                "id": str(raw.get("id") or f"item-{index}"),
-                "kind": str(raw.get("kind") or "feed"),
-                "pill": str(raw.get("pill") or "acc"),
-                "label": str(raw.get("label") or "FEED"),
-                "title": str(raw.get("title") or ""),
-                "body": str(raw.get("body") or ""),
-                "action": raw.get("action"),
-                "action_route": raw.get("action_route"),
-                "sample": False,
-            })
+    for index, raw in enumerate(raw_notifications or [], start=1):
+        if not isinstance(raw, dict):
+            continue
+        level = str(raw.get("level") or "info")
+        items.append({
+            "id": str(raw.get("key") or f"notification-{index}"),
+            "kind": str(raw.get("category") or "watch"),
+            "pill": {
+                "ok": "ok", "warn": "warn", "bad": "bad", "error": "bad",
+            }.get(level, "acc"),
+            "label": str(raw.get("label") or level.upper()),
+            "title": str(raw.get("title") or ""),
+            "body": str(raw.get("body") or ""),
+            "at_label": raw.get("at_label"),
+            "action": None,
+            "action_route": None,
+            "sample": False,
+        })
 
-    if feed_error:
-        empty_state = {"title": "Feed file could not be read", "body": feed_error}
-    elif not feed_configured:
+    has_result = isinstance(watch, dict) and isinstance(watch.get("result"), dict)
+    if items:
+        empty_state = None
+    elif not has_result:
         empty_state = {
-            "title": "No feed configured",
+            "title": "No watch result yet",
             "body": (
-                "Create console/data/feed.json with an items list to show local feed "
-                "items here. Nothing is invented when the file is missing."
+                "Press Check now to run the local security & model watch. Results are "
+                "stored in console/data/watch-result.json with timestamps."
             ),
         }
     else:
-        empty_state = None
+        empty_state = {
+            "title": "No notifications",
+            "body": "The latest watch check produced no notifications.",
+        }
 
-    next_feed = feed.get("next_check") if isinstance(feed, dict) else None
     disk_label = (
         f"{summary['free_disk_gb']:,.0f} GB (this machine)"
         if summary["free_disk_gb"] else "not reported"
@@ -1238,9 +1301,17 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
     else:
         spark_caption = "No speed history — run Speed measurement under Local runtime"
         spark_today = None
+
+    footer = (
+        f"{package['label']} · {package['updates']} · nothing expires · "
+        f"{len(models or [])} local models · network checks "
+        f"{'on' if network_on else 'off'}"
+    )
+    if watch is not None and watch.get("checked_at_label"):
+        footer += f" · last watch check {watch['checked_at_label']}"
+
     return {
         **_local_fields(),
-        "feed_configured": feed_configured,
         "empty_state": empty_state,
         "installed": installed,
         "stats": stats,
@@ -1269,17 +1340,12 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
         "sparkline_points": None,
         "sparkline_caption": spark_caption,
         "sparkline_today": spark_today,
-        "next_feed": next_feed,
-        "blocked_installed": 0,
+        "network_checks": "on" if network_on else "off",
         "verified_models": len(models or []),
         "catalogue_models": len(models or []),
-        "footer": (
-            f"Next check: {next_feed or 'not scheduled'} · "
-            f"{len(models or [])} local models · feed "
-            f"{'configured' if feed_configured else 'not configured'} · runtime "
-            f"{'configured' if cfg['configured'] else 'not configured'}"
-        ),
+        "package": copy.deepcopy(package),
+        "footer": footer,
         "need": need_id,
         "context_tokens": context,
-        "config_error": cat_error or pin_error or feed_error,
+        "config_error": cat_error or pin_error,
     }

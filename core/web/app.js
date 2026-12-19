@@ -50,7 +50,7 @@
   let recordData = null;
   let installData = null;
   let deploymentData = null;
-  let feedData = null;
+  let watchData = null;
   let currentRoute = "check";
   let appMode = "fixture";
   let appVersion = "";
@@ -535,24 +535,11 @@
 
     const versionLabel = appVersion ? "v" + appVersion : "version unknown";
     if (appMode === "local") {
-      $("sideMode").textContent = versionLabel + " · local data (console/data)";
-      $("planName").textContent = "LOCAL";
-      $("planRenew").hidden = true;
-      $("planRenew").textContent = "";
-      $("planTiny").textContent = "No plan configured";
+      $("sideMode").textContent = versionLabel + " · self-contained · local data (console/data)";
     } else if (appMode === "fixture") {
-      $("sideMode").textContent = versionLabel + " · synthetic fixture (placeholder)";
-      const plan = needsData && needsData.plan;
-      $("planName").textContent = plan ? plan.tier + " · SAMPLE" : "PRO · SAMPLE";
-      $("planRenew").hidden = false;
-      $("planRenew").textContent = plan ? "Renews " + plan.renews : "Renews 18 Dec 2027";
-      $("planTiny").textContent = "Sample licence — demo only";
+      $("sideMode").textContent = versionLabel + " · self-contained · synthetic fixture (placeholder)";
     } else {
       $("sideMode").textContent = versionLabel + " · reading…";
-      $("planName").textContent = "TICO INTERNET";
-      $("planRenew").hidden = true;
-      $("planRenew").textContent = "";
-      $("planTiny").textContent = "ticointernet.com";
     }
 
     const done = {
@@ -1624,11 +1611,30 @@
   // 06 — Deployment record
   // ------------------------------------------------------------------ //
 
+  function renderPackageCard(card, pkg, sample) {
+    clear(card);
+    const info = pkg || {};
+    card.appendChild(el("h3", null, sample ? "Package (sample)" : "Package (local)"));
+    card.appendChild(el("p", "note",
+      "One self-contained Enterprise package. Nothing expires, no licence key is enforced and no Tico server is needed for any feature. Every 1.x update is included."));
+    const kv = el("div", "kv tight");
+    kvRows(kv, [
+      ["Package", [info.label || "Enterprise package — self-contained"]],
+      ["Updates", [info.updates || "1.x updates included"]],
+      ["Expires", [info.expires_label || "Nothing expires"]],
+      ["Runs on", ["This machine only — no server dependency"]],
+    ]);
+    card.appendChild(kv);
+    const p = pill(sample ? "SELF-CONTAINED PACKAGE — SAMPLE" : "SELF-CONTAINED PACKAGE", sample ? "sample" : "ok");
+    p.style.marginTop = "10px";
+    card.appendChild(p);
+  }
+
   function renderDeploymentBlocked(data) {
     const doc = $("deploymentDoc");
-    const planCard = $("deploymentPlan");
+    const packageCard = $("deploymentPackage");
     clear(doc);
-    clear(planCard);
+    clear(packageCard);
 
     const docTop = el("div", "doc-top");
     docTop.appendChild(el("span", "pname", "TICO"));
@@ -1656,26 +1662,16 @@
     kvRows(rkv, rrows);
     doc.appendChild(rkv);
 
-    planCard.appendChild(el("h3", null, "Your plan (local)"));
-    planCard.appendChild(el("p", "note", "No plan is configured in local mode. Nothing is billed and no licence service exists."));
-    const planKv = el("div", "kv tight");
-    kvRows(planKv, [
-      ["Plan", [data.plan ? data.plan.label : "Local build — no plan configured"]],
-      ["Status", [data.plan ? data.plan.status : "No licence or subscription exists in local mode"]],
-    ]);
-    planCard.appendChild(planKv);
-    const licPill = pill("LOCAL BUILD — NO SUBSCRIPTION", "");
-    licPill.style.marginTop = "10px";
-    planCard.appendChild(licPill);
+    renderPackageCard(packageCard, data.package, false);
 
     $("deploymentFoot").textContent = "No verified file — no deployment record exists.";
   }
 
   function renderDeploymentLocal(data) {
     const doc = $("deploymentDoc");
-    const planCard = $("deploymentPlan");
+    const packageCard = $("deploymentPackage");
     clear(doc);
-    clear(planCard);
+    clear(packageCard);
 
     const docTop = el("div", "doc-top");
     docTop.appendChild(el("span", "pname", "TICO"));
@@ -1815,41 +1811,22 @@
 
     renderAuthPanel(doc, data, "deployment");
 
-    // Plan card (local: no subscription configured)
-    planCard.appendChild(el("h3", null, "Your plan (local)"));
-    const priceNote = el("p", "note", "No plan is configured in local mode. Nothing is billed and no licence service exists.");
-    priceNote.style.margin = "0 0 12px";
-    planCard.appendChild(priceNote);
-
-    const planKv = el("div", "kv tight");
-    planKv.style.marginBottom = "12px";
-    kvRows(planKv, [
-      ["Plan", [data.plan ? data.plan.label : "Local build — no plan configured"]],
-      ["Status", [data.plan ? data.plan.status : "No licence or subscription exists in local mode"]],
-    ]);
-    planCard.appendChild(planKv);
-
-    const stop = el("div", "note-box");
-    stop.textContent = data.stop_note || "Nothing to stop — the verified model file stays on this machine.";
-    planCard.appendChild(stop);
-
-    const licPill = pill("LOCAL BUILD — NO SUBSCRIPTION", "");
-    licPill.style.marginTop = "10px";
-    planCard.appendChild(licPill);
+    renderPackageCard(packageCard, data.package, false);
 
     const authState = data.authentication && data.authentication.status === "authenticated"
       ? "keyed authentication on (HMAC-SHA256), not a public signature"
       : "UNAUTHENTICATED — no record key configured";
     $("deploymentFoot").textContent =
-      "Unsigned local record · " + authState + " · " + (data.next_check ? "next check " + data.next_check : "no next check scheduled");
+      "Unsigned local record · " + authState + " · " +
+      (data.next_check ? "next watch check " + data.next_check : "self-contained package — nothing expires");
   }
 
   function renderDeployment(data) {
     // Fixture-mode sample deployment record.
     const doc = $("deploymentDoc");
-    const planCard = $("deploymentPlan");
+    const packageCard = $("deploymentPackage");
     clear(doc);
-    clear(planCard);
+    clear(packageCard);
 
     const docTop = el("div", "doc-top");
     docTop.appendChild(el("span", "pname", "TICO"));
@@ -1912,61 +1889,21 @@
 
     renderAuthPanel(doc, data, "deployment");
 
-    // Plan card
-    planCard.appendChild(el("h3", null, "Your plan (sample)"));
-    const priceRow = el("div", "price-row");
-    priceRow.appendChild(el("span", "price", "$" + data.plan.price_usd_month));
-    const priceSide = el("span", "muted");
-    priceSide.appendChild(document.createTextNode("/ month"));
-    priceSide.appendChild(el("br"));
-    priceSide.appendChild(document.createTextNode(
-      "billed yearly — $" + Number(data.plan.price_usd_year).toLocaleString("en-US") + " (sample)"
-    ));
-    priceRow.appendChild(priceSide);
-    planCard.appendChild(priceRow);
-
-    const priceNote = el("p", "note", "Unlimited questions on this machine — you are not billed per token. The plan pays for the checked feed, advisories, updates and support. (Sample plan.)");
-    priceNote.style.margin = "-4px 0 12px";
-    planCard.appendChild(priceNote);
-
-    const planKv = el("div", "kv tight");
-    planKv.style.marginBottom = "12px";
-    kvRows(planKv, [
-      ["Plan", [data.plan.label]],
-      ["Renews", [data.plan.renews + " (sample)"]],
-      ["Licence", [data.plan.status]],
-    ]);
-    planCard.appendChild(planKv);
-
-    const h3b = el("h3", null, "What the renewal keeps alive");
-    h3b.style.marginTop = "4px";
-    planCard.appendChild(h3b);
-    const list = el("ul", "renew-list");
-    for (const item of data.renewal_items) list.appendChild(el("li", null, item));
-    planCard.appendChild(list);
-
-    const stop = el("div", "note-box");
-    stop.appendChild(el("b", null, "If you stop:"));
-    stop.appendChild(document.createTextNode(" the model above keeps working on this machine. The feed, advisories, updates and support stop after a 30-day grace period. (Sample — no licence or subscription exists.)"));
-    planCard.appendChild(stop);
-
-    const licPill = pill("SAMPLE LICENCE — NOT A REAL SUBSCRIPTION", "sample");
-    licPill.style.marginTop = "10px";
-    planCard.appendChild(licPill);
+    renderPackageCard(packageCard, data.package, true);
 
     $("deploymentFoot").textContent =
-      "Support included for 30 days (sample) · next weekly check: " + data.next_check;
+      "Self-contained package — nothing expires (sample) · nothing to renew";
   }
 
   async function showDeployment() {
     const doc = $("deploymentDoc");
-    const planCard = $("deploymentPlan");
+    const packageCard = $("deploymentPackage");
     clear(doc);
-    clear(planCard);
+    clear(packageCard);
     setChildren(doc, []);
     if (!state.model) {
       doc.appendChild(el("div", "empty-state", "No deployment yet. Pick a model and verify its file first."));
-      clear(planCard);
+      clear(packageCard);
       $("deploymentFoot").textContent = "Nothing to show — no model selected.";
       return;
     }
@@ -1990,8 +1927,93 @@
   }
 
   // ------------------------------------------------------------------ //
-  // 07 — Home & feed
+  // 07 — Home: local status + Security & model watch
   // ------------------------------------------------------------------ //
+
+  const WATCH_STATE_PILL = {
+    ok: "ok",
+    warn: "warn",
+    bad: "bad",
+    error: "bad",
+    off: "acc",
+    not_configured: "acc",
+  };
+  const WATCH_CHECK_ORDER = ["integrity", "load_safety", "advisories", "source_status", "suggestions"];
+
+  function renderWatch(watch) {
+    const checksNode = $("watchChecks");
+    const statusNode = $("watchStatus");
+    const noteNode = $("watchNote");
+    if (!checksNode || !statusNode || !noteNode) return;
+    clear(checksNode);
+    clear(noteNode);
+    const data = watch || {};
+    const result = data.result || null;
+    const networkOff = data.network_checks !== "on";
+    const scheduler = data.scheduler || {};
+    let statusText;
+    if (data.sample) {
+      statusText = "SAMPLE — fixture mode; no local file was read and nothing was sent anywhere.";
+    } else if (result && result.checked_at_label) {
+      statusText = "Last check " + result.checked_at_label +
+        " (" + (result.trigger || "manual") + ") · next " +
+        (result.next_check_at_label || "not scheduled");
+      if (scheduler.active && scheduler.interval_minutes) {
+        statusText += " · scheduled every " + scheduler.interval_minutes + " min";
+      }
+    } else if (scheduler.last_error) {
+      statusText = "Watch not run: " + scheduler.last_error;
+    } else {
+      statusText = "Not run yet — press Check now to run the local checks.";
+    }
+    statusNode.textContent = statusText;
+
+    noteNode.appendChild(el("b", null, networkOff ? "Network checks are off." : "Network checks are on."));
+    noteNode.appendChild(document.createTextNode(
+      " " + (data.network_message || "") +
+      " Results are stored locally in console/data/watch-result.json with timestamps; nothing is sent anywhere — no email, webhook or push."
+    ));
+    if (scheduler && scheduler.last_error && result) {
+      noteNode.appendChild(document.createTextNode(" Scheduler note: " + scheduler.last_error));
+    }
+
+    const checks = (result && result.checks) || {};
+    let rendered = 0;
+    for (const key of WATCH_CHECK_ORDER) {
+      const check = checks[key];
+      if (!check) continue;
+      rendered += 1;
+      const box = el("div", "watch-check");
+      const head = el("div", "watch-head");
+      head.appendChild(el("b", null, check.title || key));
+      head.appendChild(pill(
+        check.state_label || String(check.state || "").toUpperCase(),
+        WATCH_STATE_PILL[check.state] || "acc"
+      ));
+      box.appendChild(head);
+      box.appendChild(el("div", "watch-summary", check.summary || ""));
+      const isnot = el("div", "watch-isnot");
+      isnot.appendChild(el("b", null, "It is: "));
+      isnot.appendChild(document.createTextNode(check.is || ""));
+      isnot.appendChild(el("br"));
+      isnot.appendChild(el("b", null, "It is not: "));
+      isnot.appendChild(document.createTextNode(check.is_not || ""));
+      box.appendChild(isnot);
+      const items = Array.isArray(check.items) ? check.items : [];
+      if (items.length) {
+        const list = el("ul", "watch-items");
+        for (const item of items.slice(0, 6)) {
+          const text = item && (item.text || item.model_id || item.runtime || "");
+          if (text) list.appendChild(el("li", null, text));
+        }
+        box.appendChild(list);
+      }
+      checksNode.appendChild(box);
+    }
+    if (!rendered) {
+      checksNode.appendChild(el("div", "empty-state", "No watch result yet — press Check now."));
+    }
+  }
 
   function renderHome(data) {
     const stats = $("homeStats");
@@ -2005,13 +2027,15 @@
     }
 
     $("homeGreeting").textContent = data.sample
-      ? "Good afternoon — everything is running on this machine"
-      : "Local verification status for this machine";
+      ? "Good afternoon — everything is running on this machine (sample)"
+      : "Local status for this machine";
+
+    renderWatch(data.watch || watchData);
 
     const feed = $("homeFeed");
     clear(feed);
     if (!data.items || !data.items.length) {
-      const empty = data.empty_state || { title: "No feed items", body: "The feed is empty." };
+      const empty = data.empty_state || { title: "No notifications", body: "Run the watch to check this machine." };
       const box = el("div", "empty-feed");
       box.appendChild(el("b", null, empty.title));
       box.appendChild(el("span", null, empty.body));
@@ -2025,20 +2049,8 @@
         head.appendChild(el("b", null, item.title));
         body.appendChild(head);
         body.appendChild(el("span", null, item.body));
+        if (item.at_label) body.appendChild(el("span", "fmeta", item.at_label));
         row.appendChild(body);
-        if (item.action) {
-          const btn = el("button", "btn sm ghost fgo", item.action);
-          btn.type = "button";
-          if (item.action_route) {
-            btn.addEventListener("click", () => {
-              location.hash = item.action_route;
-            });
-          } else {
-            btn.disabled = true;
-            btn.title = "Updates are not wired in this build";
-          }
-          row.appendChild(btn);
-        }
         feed.appendChild(row);
       }
     }
@@ -2099,16 +2111,15 @@
 
     const note = el("div", "note-box");
     if (data.sample) {
-      note.appendChild(el("b", null, "The weekly check compares the model file on disk with the signed hash."));
-      note.appendChild(document.createTextNode(" If it differs, the console stops the model and tells you before you chat with it. (Designed behaviour — sample data.)"));
+      note.appendChild(el("b", null, "The Security & model watch checks the model file on disk and reports its format header."));
+      note.appendChild(document.createTextNode(" If the hash differs from the pin, the file is refused before it can be installed. (Designed behaviour — sample data.)"));
     } else {
-      note.appendChild(el("b", null, "Every check compares the model file on disk with the SHA-256 pin in console/data/pins.json."));
-      note.appendChild(document.createTextNode(" If it differs, the file is refused before it can be installed."));
+      note.appendChild(el("b", null, "The watch compares the model file on disk with the SHA-256 pin in console/data/pins.json and reports its format header."));
+      note.appendChild(document.createTextNode(" If it differs, the file is refused before it can be installed. The watch runs on this machine and nothing is sent anywhere."));
     }
     machineCard.appendChild(note);
 
-    $("homeFoot").textContent = data.footer ||
-      ("Next weekly feed: " + data.next_feed + " · " + data.verified_models + " models");
+    $("homeFoot").textContent = data.footer || "Self-contained package — nothing expires.";
   }
 
   async function showHome() {
@@ -2116,22 +2127,34 @@
     if (state.model) params.set("model", state.model);
     params.set("need", state.need || "documents");
     params.set("context", String(state.context));
-    const data = await api("/api/feed?" + params.toString());
-    feedData = data;
+    const data = await api("/api/home?" + params.toString());
+    watchData = data.watch || null;
     if (data.mode) appMode = data.mode;
     if (!state.model && data.installed && data.installed.model_id) {
       state.model = data.installed.model_id;
       saveState();
       updateChrome(currentRoute);
     }
-    let localText;
-    if (data.feed_configured) {
-      localText = "feed read from console/data/feed.json; status built from the verified file and this machine's probe.";
-    } else {
-      localText = "no feed configured — console/data/feed.json is missing; nothing is invented.";
-    }
-    setBanner("home", data, localText);
+    setBanner("home", data, "local status from this machine and the latest watch result; nothing expires and nothing is sent anywhere.");
     if (currentRoute === "home") renderHome(data);
+  }
+
+  async function runWatchCheck() {
+    const button = $("watchCheckNow");
+    if (!button) return;
+    button.disabled = true;
+    const statusNode = $("watchStatus");
+    if (statusNode) statusNode.textContent = "Running checks on this machine…";
+    try {
+      await apiPost("/api/watch/check", {});
+      const watch = await api("/api/watch");
+      watchData = watch;
+      await showHome();
+    } catch (error) {
+      if (statusNode) statusNode.textContent = "Check failed — " + error.message;
+    } finally {
+      button.disabled = false;
+    }
   }
 
   // ------------------------------------------------------------------ //
@@ -3182,6 +3205,9 @@
     $("exportPdf").addEventListener("click", () => { window.print(); });
     $("openConsole").addEventListener("click", () => { location.hash = "#/home"; });
 
+    $("watchCheckNow").addEventListener("click", () => {
+      runWatchCheck().catch((error) => showScreenError("homeFeed", error));
+    });
     $("homeChat").addEventListener("click", () => { location.hash = "#/chat"; });
 
     $("chatSend").addEventListener("click", () => { sendChat().catch((error) => {

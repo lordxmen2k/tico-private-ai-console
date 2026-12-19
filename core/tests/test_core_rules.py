@@ -259,13 +259,19 @@ def test_web_ui_states_data_source_on_every_screen():
     assert 'id="remoteCatalogCard"' in index
     assert 'id="refreshProviders"' in index and 'id="refreshAllProviders"' in index
     assert 'id="providersList"' in index and 'id="providersStatus"' in index
+    assert 'id="watchCheckNow"' in index and 'id="watchChecks"' in index
+    assert 'id="watchStatus"' in index and 'id="watchNote"' in index
+    assert 'id="homeFeed"' in index
+    assert 'Security &amp; model watch' in index
+    assert 'Check now' in index
     assert 'data-route="settings"' in index
     assert "SAMPLE DATA" not in index  # banners are filled from the live payload
     for note in ("chatRuntimeNote", "docsRuntimeNote", "benchRuntimeNote", "acceptRuntimeNote"):
         assert f'id="{note}"' in index, note
     js = (WEB / "app.js").read_text(encoding="utf-8")
     for needle in ('"/api/needs"', '"/api/catalog?', '"/api/check-record?', '"/api/install?',
-                   '"/api/deployment?', '"/api/feed?"', '"/api/runtime"', '"/api/chat',
+                   '"/api/deployment?', '"/api/home?"', '"/api/watch"', '"/api/watch/check"',
+                   '"/api/runtime"', '"/api/chat',
                    '"/api/documents', '"/api/benchmark', '"/api/acceptance',
                    '"/api/providers"', '"/api/providers/refresh"'):
         assert needle in js, needle
@@ -341,3 +347,162 @@ def test_web_ui_sidebar_version_comes_from_health():
     assert "version unknown" in js
     assert 'v0.5 ·' not in js
     assert "v0.5 ·" not in index
+
+
+# --------------------------------------------------------------------------- #
+# v1.0.0 — self-contained Enterprise package, no plan/subscription/feed copy
+# --------------------------------------------------------------------------- #
+
+def test_package_and_web_have_no_plan_subscription_or_feed_copy():
+    """The console is one self-contained package: no plan, price, renewal or feed UI."""
+    forbidden = re.compile(
+        r"(?i)(subscription|subscribe|renews|renewal|price_usd|planName|planRenew|"
+        r"planTiny|grace period|free trial|feed\.json|/api/feed|Home & feed|"
+        r"next weekly feed|SAMPLE LICENCE|stop_note|signed hash)"
+    )
+    for path in _py_files(PACKAGE):
+        text = path.read_text(encoding="utf-8")
+        match = forbidden.search(text)
+        assert match is None, f"{path}: {match.group(0)}"
+    for name in ("index.html", "app.js", "console.css"):
+        text = (WEB / name).read_text(encoding="utf-8")
+        match = forbidden.search(text)
+        assert match is None, f"{name}: {match.group(0)}"
+    # Sidebar keeps no plan block; Home is labelled Home.
+    index = (WEB / "index.html").read_text(encoding="utf-8")
+    assert 'class="plan"' not in index
+    assert "Home &amp; feed" not in index
+    assert 'data-route="home" href="#/home"' in index
+
+
+def test_self_contained_package_copy_states_nothing_expires():
+    sample = (PACKAGE / "sample_data.py").read_text(encoding="utf-8")
+    local = (PACKAGE / "localdata.py").read_text(encoding="utf-8")
+    assert "Enterprise package" in sample and "Enterprise package" in local
+    assert "Nothing expires" in sample and "Nothing expires" in local
+    assert "1.x updates included" in sample and "1.x updates included" in local
+    assert "Offline machine-bound licence" in sample
+    assert "Offline machine-bound licence" in local
+    assert "no licence gate" not in sample and "no licence gate" not in local
+    # Record authentication is unchanged: HMAC-SHA256 stays in recordauth.py.
+    recordauth = (PACKAGE / "recordauth.py").read_text(encoding="utf-8")
+    assert "HMAC-SHA256" in recordauth and "hmac.new" in recordauth
+
+
+def test_repo_contains_no_real_advisory_identifiers():
+    """Advisory ids are owner-supplied; the repository ships synthetic ones only."""
+    real_id = re.compile(
+        r"CVE-\d{4}-\d{3,}|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}|"
+        r"OSV-\d{4}-\d+|DSA-\d{4}-\d+|USN-\d{4}-\d+"
+    )
+    roots = [PACKAGE, WEB, TESTS, CORE.parent / "pro"]
+    files = [p for root in roots if root.exists() for p in root.rglob("*")]
+    files += [CORE / "README.md", CORE.parent / "README.md", CORE.parent / "CHANGELOG.md"]
+    files += list(CORE.parent.glob("*.md")) + list(CORE.parent.glob("*.json"))
+    scanned = 0
+    for path in files:
+        if not path.is_file() or "__pycache__" in path.parts:
+            continue
+        if path.suffix.lower() in (".png", ".ico", ".jar"):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        scanned += 1
+        match = real_id.search(text)
+        assert match is None, f"{path}: {match.group(0)}"
+    assert scanned > 10
+
+
+def test_watch_module_is_stdlib_only_and_scheduler_is_cli_only():
+    watch_path = PACKAGE / "watch.py"
+    source = watch_path.read_text(encoding="utf-8")
+    imported = _imports(watch_path)
+    assert imported & FORBIDDEN_NET_IMPORTS == set(), imported
+    assert not any(name.startswith("urllib") for name in imported), imported
+    assert "subprocess" in imported
+    assert "threading" in imported
+    assert "WatchScheduler" in source
+    assert "watch-result.json" in source
+    assert "Shell" not in source and "shell=True" not in source
+    assert "shell=False" in source
+    main_source = (PACKAGE / "__main__.py").read_text(encoding="utf-8")
+    assert "watch_scheduler=True" in main_source
+    server_source = (PACKAGE / "server.py").read_text(encoding="utf-8")
+    assert "watch_scheduler: bool = False" in server_source
+    assert "/api/watch/check" in server_source and "/api/home" in server_source
+    assert "/api/feed" not in server_source
+
+
+def test_licensing_is_offline_with_embedded_public_key_and_private_key_guard():
+    """Licence verification is stdlib-only and offline; the CLI never injects a verifier."""
+    path = PACKAGE / "licensing.py"
+    imported = _imports(path)
+    assert imported & FORBIDDEN_NET_IMPORTS == set(), imported
+    assert not any(name.startswith("urllib") for name in imported), imported
+    source = path.read_text(encoding="utf-8")
+    assert "assert_no_issuer_private_key" in source
+    assert "ed25519_verify" in source and "ISSUER_PUBLIC_KEY" in source
+    tool = (PACKAGE / "licence_tool.py").read_text(encoding="utf-8")
+    assert 'add_argument(\n        "--private-key", required=True' in tool
+    assert "there is no default path and no environment" in tool
+    from tico_console import licensing
+
+    assert re.fullmatch(r"[0-9a-f]{64}", licensing.ISSUER_PUBLIC_KEY)
+    assert licensing.issuer_key_id_for(licensing.ISSUER_PUBLIC_KEY) == licensing.ISSUER_KEY_ID
+    assert licensing.ISSUER_KEY_ID.startswith("tico-")
+    main_source = (PACKAGE / "__main__.py").read_text(encoding="utf-8")
+    assert "licence_verifier" not in main_source
+    server_source = (PACKAGE / "server.py").read_text(encoding="utf-8")
+    assert "licensing.assert_no_issuer_private_key(data_root)" in server_source
+    assert '"/api/licence"' in server_source
+    assert '"/api/licence/check"' in server_source
+    gitignore = (CORE.parent / ".gitignore").read_text(encoding="utf-8")
+    assert "issuer/" in gitignore
+    assert "data/" in gitignore
+    # The shipped package never contains the private-key field with a hex value.
+    for py_file in _py_files(PACKAGE):
+        text = py_file.read_text(encoding="utf-8")
+        assert re.search(r'"private_key"\s*:\s*"[0-9a-fA-F]{64}"', text) is None, py_file
+
+
+def test_web_ui_has_licence_page_and_sidebar_link():
+    index = (WEB / "index.html").read_text(encoding="utf-8")
+    page = (WEB / "licence.html").read_text(encoding="utf-8")
+    js = (WEB / "licence.js").read_text(encoding="utf-8")
+    assert 'href="/licence"' in index
+    for needle in (
+        "machineCode", "licenceCheckNow", "copyMachineCode", "weakerNote",
+        "licenceBanner", "Copy machine code", "weaker binding",
+        "no stable hardware identity", "only salted hashes",
+        "nothing expires", "yearly licence", "contact@ticointernet.com",
+    ):
+        assert needle in page, needle
+    for needle in (
+        '"/api/licence"', '"/api/licence/check"', "fetchLicence",
+        "machine_code", "weaker_binding", "binding_label",
+    ):
+        assert needle in js, needle
+    fetch_calls = re.findall(r"fetch\(([^,)]+)", js)
+    assert fetch_calls and all(call.strip() == "path" for call in fetch_calls), fetch_calls
+    assert "app.js" not in page
+    assert "SPDX-License-Identifier: Apache-2.0" in page
+    assert "SPDX-License-Identifier: Apache-2.0" in js
+
+
+def test_web_ui_has_watch_panel_and_local_notifications_copy():
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    index = (WEB / "index.html").read_text(encoding="utf-8")
+    for needle in (
+        "Security &amp; model watch", "Local notifications", "renderWatch",
+        "watchCheckNow", "runWatchCheck", "Network checks are off",
+        "Network checks are on", "watch-result.json", "no email, webhook or push",
+        "It is:", "It is not:",
+    ):
+        assert needle in js or needle in index, needle
+    assert "watchChecks" in js and "watchChecks" in index
+    assert "/api/home?" in js
+    css = (WEB / "console.css").read_text(encoding="utf-8")
+    assert ".watch-check" in css and ".watch-checks" in css
+    assert ".plan-price" not in css and ".renew-list" not in css and ".price-row" not in css

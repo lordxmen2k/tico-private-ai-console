@@ -20,7 +20,7 @@
       <a class="step" data-route="install" href="#/install"><span class="n">5</span>Install &amp; wire</a>
       <a class="step" data-route="deployment" href="#/deployment"><span class="n">6</span>Deployment record</a>
       <div class="label" style="margin-top:10px">After setup</div>
-      <a class="step" data-route="home" href="#/home"><span class="n">⌂</span>Home &amp; feed</a>
+      <a class="step" data-route="home" href="#/home"><span class="n">⌂</span>Home</a>
       <div class="label" style="margin-top:10px">Local runtime</div>
       <a class="step" data-route="chat" href="#/chat"><span class="n">C</span>Chat</a>
       <a class="step" data-route="documents" href="#/documents"><span class="n">D</span>Document search</a>
@@ -28,12 +28,14 @@
       <a class="step" data-route="acceptance" href="#/acceptance"><span class="n">A</span>Acceptance test</a>
       <div class="label" style="margin-top:10px">Providers</div>
       <a class="step" data-route="settings" href="#/settings"><span class="n">⚙</span>Settings — providers</a>
+      <div class="label" style="margin-top:10px">Licence</div>
+      <a class="step" href="/licence"><span class="n">L</span>Licence</a>
     </nav>
     <div class="sidefoot">
       <div class="mock" id="sideMode">reading data source…</div>
-      <div class="plan">
-        <div class="ptop"><span class="pname" id="planName">TICO INTERNET</span><span class="renew" id="planRenew" hidden></span></div>
-        <div class="tiny" id="planTiny">ticointernet.com</div>
+      <div class="sidepkg">
+        <div class="ptop"><span class="pname">SELF-CONTAINED</span></div>
+        <div class="tiny">Enterprise package · runs on this machine · nothing expires</div>
       </div>
     </div>
   </aside>
@@ -240,7 +242,7 @@
 
       <div class="cols a grow">
         <section class="card doc" id="deploymentDoc"></section>
-        <section class="card" id="deploymentPlan"></section>
+        <section class="card" id="deploymentPackage"></section>
       </div>
 
       <div class="foot">
@@ -252,19 +254,33 @@
       </div>
     </section>
 
-    <!-- ================= 07 Home & feed ================= -->
+    <!-- ================= 07 Home — local status & security watch ================= -->
     <section class="screen" data-screen="home" hidden>
       <div class="head">
         <h2 id="homeGreeting">Everything is running on this machine</h2>
-        <p class="lead">What changed since your last visit, and what the console checks for you.</p>
+        <p class="lead">What this machine checks for itself. Integrity, load safety and owner-supplied runtime advisories always run locally; model source status and newer-model suggestions run only when a provider is enabled. Nothing is sent anywhere.</p>
       </div>
       <div class="source-banner" id="bannerHome"></div>
 
       <div class="statrow" id="homeStats"></div>
 
+      <section class="card" id="watchCard">
+        <div class="list-head watch-top">
+          <div>
+            <h3 style="margin:0">Security &amp; model watch</h3>
+            <span class="small dim" id="watchStatus">reading watch…</span>
+          </div>
+          <div class="btns">
+            <button class="btn sm" id="watchCheckNow" type="button">Check now</button>
+          </div>
+        </div>
+        <div class="watch-checks" id="watchChecks"></div>
+        <div class="note-box" id="watchNote"></div>
+      </section>
+
       <div class="cols a grow">
         <section class="card">
-          <h3>Since your last visit</h3>
+          <h3>Local notifications</h3>
           <div class="feed" id="homeFeed"></div>
         </section>
 
@@ -274,7 +290,6 @@
       <div class="foot">
         <span class="muted small" id="homeFoot"></span>
         <div class="btns">
-          <button class="btn ghost" id="homeUpdates" type="button" disabled title="Updates are not wired in this build">Updates</button>
           <button class="btn" id="homeChat" type="button">Open chat</button>
         </div>
       </div>

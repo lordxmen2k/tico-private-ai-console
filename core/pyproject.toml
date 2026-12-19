@@ -1,7 +1,7 @@
 [project]
 name = "tico-console"
-version = "0.7.0"
-description = "Tico Private AI Console — local verification and deployment console for private AI (live machine probe, honest runtime detection that is unconfigured unless console/data/probe.json is supplied, owner-configured model providers with read-only HTTPS catalog caching and bearer tokens read at runtime, real local file verification against console/data, keyed HMAC-SHA256 authentication of records, on-demand re-check of pinned model files, loopback-runtime chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and acceptance test, with a labelled synthetic fixture fallback)."
+version = "1.0.0"
+description = "Tico Private AI Console — self-contained Enterprise package (1.x updates included, nothing expires, no Tico server dependency, no licence key) for local verification and deployment of private AI: live machine probe, honest runtime detection that is unconfigured unless console/data/probe.json is supplied, owner-configured model providers with read-only HTTPS catalog caching and bearer tokens read at runtime, real local file verification against console/data, keyed HMAC-SHA256 authentication of records, on-demand re-check of pinned model files, scheduled local security & model watch (integrity, load safety, owner-supplied runtime advisories, source status and newer-model suggestions only when a provider is enabled; nothing sent anywhere), loopback-runtime chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and acceptance test, with a labelled synthetic fixture fallback."
 requires-python = ">=3.10"
 dependencies = []
 license = "Apache-2.0"

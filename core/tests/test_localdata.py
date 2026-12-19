@@ -11,6 +11,7 @@ import pytest
 
 from tico_console import localdata, probe
 from tico_console.server import create_server
+from licence_testkit import licensed_verifier
 
 MODEL_BYTES = b"GGUF\x03\x00\x00\x00" + b"synthetic local test weights payload " * 64
 TAMPERED_BYTES = b"GGUF\x03\x00\x00\x00" + b"X" * (len(MODEL_BYTES) - 8)
@@ -41,7 +42,7 @@ def machine(vram_mb=12282, ram_gb=63.7, free_gb=5591.5):
     }
 
 
-def make_data_dir(tmp_path, *, pin="good", pin_size=None, feed=None,
+def make_data_dir(tmp_path, *, pin="good", pin_size=None,
                   model_bytes=MODEL_BYTES, write_pins=True, model_licence="Apache-2.0"):
     data_dir = tmp_path / "data"
     (data_dir / "models").mkdir(parents=True)
@@ -83,8 +84,6 @@ def make_data_dir(tmp_path, *, pin="good", pin_size=None, feed=None,
             raise ValueError(pin)
         pins = {"version": 1, "pins": {"demo-7b": entry} if entry else {}}
         (data_dir / "pins.json").write_text(json.dumps(pins), encoding="utf-8")
-    if feed is not None:
-        (data_dir / "feed.json").write_text(json.dumps(feed), encoding="utf-8")
     return data_dir
 
 
@@ -133,29 +132,16 @@ def test_load_catalogue_reports_invalid_json(tmp_path):
     assert models == [] and "invalid JSON" in error
 
 
-def test_load_pins_and_feed(tmp_path):
+def test_load_pins(tmp_path):
     pins, error = localdata.load_pins(str(tmp_path))
     assert pins is None and error is None
-    feed, error = localdata.load_feed(str(tmp_path))
-    assert feed is None and error is None
-    data_dir = make_data_dir(
-        tmp_path,
-        feed={"version": 1, "items": [{"title": "Feed item"}], "next_check": "2026-12-25"},
-    )
+    assert not hasattr(localdata, "load_feed")
+    assert not hasattr(localdata, "feed_payload")
+    data_dir = make_data_dir(tmp_path)
     pins, error = localdata.load_pins(str(data_dir))
     assert error is None
     assert pins["demo-7b"]["sha256"] == sha256(MODEL_BYTES)
     assert pins["demo-7b"]["size_bytes"] == len(MODEL_BYTES)
-    feed, error = localdata.load_feed(str(data_dir))
-    assert error is None and feed["next_check"] == "2026-12-25"
-
-
-def test_load_feed_reports_bad_shape(tmp_path):
-    data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    (data_dir / "feed.json").write_text('{"items": "not-a-list"}', encoding="utf-8")
-    feed, error = localdata.load_feed(str(data_dir))
-    assert feed is None and "items" in error
 
 
 # --------------------------------------------------------------------------- #
@@ -400,8 +386,11 @@ def test_deployment_payload_is_unsigned_and_uses_real_state(tmp_path):
     assert data["measured"]["decode_tps"] is None
     assert data["acceptance"]["status"] == "not_run"
     assert data["acceptance"]["questions"] == []
-    assert data["plan"]["tier"] == "LOCAL"
-    assert data["plan"]["price_usd_month"] is None
+    assert data["package"]["edition"] == "Enterprise"
+    assert data["package"]["expires"] is None
+    assert data["package"]["sample"] is False
+    assert "plan" not in data and "renewal_items" not in data and "stop_note" not in data
+    assert data["next_check"] is None
     assert "unsigned" in data["accepted_by"].lower()
     assert data["machine"]["gpu_name"] == "RenderGPU RX 4070 SUPER"
     assert "checked_at" not in data  # timestamps live on the verification/record text
@@ -416,50 +405,59 @@ def test_deployment_payload_with_tampered_file_is_blocked(tmp_path):
     assert "does not match" in data["blocked_reason"]
 
 
-def test_feed_payload_without_feed_shows_explicit_state(tmp_path):
+def test_home_payload_without_watch_shows_explicit_state(tmp_path):
     data_dir = make_data_dir(tmp_path)
-    feed = localdata.feed_payload(str(data_dir), None, machine(), 8000, "documents")
-    assert feed["sample"] is False
-    assert feed["data_source"] == "local"
-    assert feed["feed_configured"] is False
-    assert feed["items"] == []
-    assert feed["empty_state"]["title"] == "No feed configured"
-    assert "Nothing is invented" in feed["empty_state"]["body"]
-    assert feed["installed"]["model_id"] == "demo-7b"
-    assert feed["installed"]["state"].startswith("verified on disk")
-    assert feed["stats"][2]["value"] == "0"
-    assert "not configured" in feed["footer"]
-    assert feed["sparkline_points"] is None
+    home = localdata.home_payload(str(data_dir), None, machine(), 8000, "documents")
+    assert home["sample"] is False
+    assert home["data_source"] == "local"
+    assert home["items"] == []
+    assert home["empty_state"]["title"] == "No watch result yet"
+    assert "Check now" in home["empty_state"]["body"]
+    assert home["installed"]["model_id"] == "demo-7b"
+    assert home["installed"]["state"].startswith("verified on disk")
+    assert home["stats"][2]["label"] == "Network checks"
+    assert home["stats"][2]["value"].startswith("Off")
+    assert "nothing leaves this machine" in home["stats"][2]["sub"]
+    assert home["stats"][3]["label"] == "Package"
+    assert "Enterprise" in home["stats"][3]["value"]
+    assert "Nothing expires" in home["stats"][3]["sub"]
+    assert "network checks off" in home["footer"]
+    assert home["sparkline_points"] is None
+    assert "feed_configured" not in home
 
 
-def test_feed_payload_with_feed_file(tmp_path):
-    data_dir = make_data_dir(tmp_path, feed={
-        "version": 1,
-        "next_check": "2026-12-25",
-        "items": [{
-            "id": "item-1",
-            "kind": "new",
-            "label": "NEW IN FEED",
-            "title": "Demo Local 7B verified",
-            "body": "Local feed file item.",
-            "action": "Review",
-            "action_route": "#/models",
+def test_home_payload_with_watch_notifications(tmp_path):
+    data_dir = make_data_dir(tmp_path)
+    watch_payload = {
+        "checked_at_label": "19 Dec 2026, 09:00:00 (local)",
+        "notifications": [{
+            "key": "check:integrity",
+            "at": "2026-12-19T09:00:00-05:00",
+            "at_label": "19 Dec 2026, 09:00:00 (local)",
+            "level": "ok",
+            "category": "integrity",
+            "title": "Model file integrity — OK",
+            "body": "1 of 1 pinned model file(s) match their SHA-256 pins.",
         }],
-    })
-    feed = localdata.feed_payload(str(data_dir), "demo-7b", machine(), 8000, "documents")
-    assert feed["feed_configured"] is True
-    assert feed["empty_state"] is None
-    assert len(feed["items"]) == 1
-    assert feed["items"][0]["title"] == "Demo Local 7B verified"
-    assert feed["items"][0]["sample"] is False
-    assert feed["next_feed"] == "2026-12-25"
-    assert "configured" in feed["footer"]
-    assert feed["installed"]["sha256"] == sha256(MODEL_BYTES)
+    }
+    home = localdata.home_payload(
+        str(data_dir), "demo-7b", machine(), 8000, "documents",
+        watch=watch_payload,
+    )
+    assert home["empty_state"] is None
+    assert len(home["items"]) == 1
+    assert home["items"][0]["title"] == "Model file integrity — OK"
+    assert home["items"][0]["pill"] == "ok"
+    assert home["items"][0]["label"] == "OK"
+    assert home["items"][0]["sample"] is False
+    assert home["items"][0]["at_label"] == "19 Dec 2026, 09:00:00 (local)"
+    assert "last watch check 19 Dec 2026" in home["footer"]
+    assert home["installed"]["sha256"] == sha256(MODEL_BYTES)
 
 
-def test_feed_payload_unknown_model_returns_none(tmp_path):
+def test_home_payload_unknown_model_returns_none(tmp_path):
     data_dir = make_data_dir(tmp_path)
-    assert localdata.feed_payload(str(data_dir), "nope", machine(), 8000) is None
+    assert localdata.home_payload(str(data_dir), "nope", machine(), 8000) is None
 
 
 # --------------------------------------------------------------------------- #
@@ -469,7 +467,7 @@ def test_feed_payload_unknown_model_returns_none(tmp_path):
 @pytest.fixture()
 def local_server(tmp_path):
     data_dir = make_data_dir(tmp_path)
-    httpd = create_server(port=0, probe_fn=machine, data_dir=str(data_dir))
+    httpd = create_server(port=0, probe_fn=machine, data_dir=str(data_dir), licence_verifier=licensed_verifier())
     host, port = httpd.server_address
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -493,7 +491,8 @@ def test_local_server_reports_local_source_everywhere(local_server):
     base = local_server["base"]
     status, payload = _get_json(base + "/api/needs")
     assert status == 200 and payload["data_source"] == "local"
-    assert payload["plan"]["tier"] == "LOCAL"
+    assert payload["package"]["edition"] == "Enterprise"
+    assert payload["package"]["sample"] is False
     assert payload["sample"] is False
 
     status, payload = _get_json(base + "/api/catalog?need=documents&context=8000")
@@ -504,7 +503,7 @@ def test_local_server_reports_local_source_everywhere(local_server):
         "/api/check-record?model=demo-7b",
         "/api/install?model=demo-7b&need=documents",
         "/api/deployment?model=demo-7b&need=documents",
-        "/api/feed?context=8000",
+        "/api/home?context=8000",
     ):
         status, payload = _get_json(base + path)
         assert status == 200, path
@@ -560,6 +559,13 @@ def test_local_server_deployment_and_feed(local_server):
     status, payload = _get_json(base + "/api/deployment?model=demo-7b&need=documents&file=" + bad)
     assert payload["blocked"] is True
 
+    status, payload = _get_json(base + "/api/home?context=8000")
+    assert payload["data_source"] == "local"
+    assert payload["network_checks"] == "off"
+    assert payload["empty_state"]["title"] == "No watch result yet"
+    assert payload["watch"]["network_checks"] == "off"
+    assert payload["watch"]["config"]["interval_minutes"] == 60
+    assert payload["watch"]["scheduler"]["active"] is False
+
     status, payload = _get_json(base + "/api/feed?context=8000")
-    assert payload["feed_configured"] is False
-    assert payload["empty_state"]["title"] == "No feed configured"
+    assert status == 404

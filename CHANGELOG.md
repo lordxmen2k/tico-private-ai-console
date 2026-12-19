@@ -3,6 +3,44 @@
 All notable changes to Tico Private AI Console. Version numbers match
 `tico_console.__version__`, `/api/health` and `core/pyproject.toml`.
 
+## v1.0.0 — self-contained Enterprise package, security & model watch, offline licence
+
+- **One self-contained Enterprise package.** Version 1.x is one release line; every 1.x update is
+  included in the licence, a 1.x licence is perpetual, and a future 2.0 is separately licensed
+  (see `LICENSE-EULA.md`). No paid feed, no plan tiers, no subscription, no Tico server dependency.
+- **Security & model watch** (`watch.py`, stdlib only): in-process scheduler (startup check, then
+  every `interval_minutes`, default 60, 1–1440) driven by optional `console/data/watch.json`, plus
+  **Check now** (`POST /api/watch/check`). Five checks each state what they are and are not: model
+  file integrity (re-run of `recheck`), load safety from the file header, runtime advisories against
+  an owner-supplied `console/data/advisories.json`, model source status and newer-model suggestions
+  (both only when an owner-enabled provider exists). Results are stored in
+  `console/data/watch-result.json` and shown as local notifications on Home; nothing is sent
+  anywhere. With no provider enabled the two network checks are off.
+- **Home replaces the feed.** New routes `GET /api/home`, `GET /api/watch`, `POST /api/watch/check`;
+  `/api/feed` is removed and a leftover `feed.json` is ignored. `watch.example.json` is a
+  placeholder-only template.
+- **Offline machine-bound licence** (`licensing.py`, `licence_tool.py`): pure-stdlib Ed25519
+  implementation (verified against RFC 8032 test vectors) verifies a signed
+  `console/data/licence.json` against the issuer public key embedded in the source; the issuer
+  private key is never in the repository and the console refuses to start if it is found in the data
+  directory. Machine binding uses salted-hash components (TPM 2.0 endorsement key when reachable,
+  else firmware UUID / CPU / system disk / graphics; a data-volume identity, labelled weaker, in
+  containers or when no hardware identity exists) with a fixed tolerance rule. Unlicensed, the
+  console serves only the licence page (`/licence`), its assets and the licence API
+  (`GET /api/licence`, `POST /api/licence/check`); every other route answers `403` with
+  `error_code: "unlicensed"`. Operator CLI: `python -m tico_console.licence_tool keygen|issue`.
+  Customer guide: `LICENSING.md`.
+- **New UI:** the standalone licence page `web/licence.html` + `web/licence.js` and a **Licence**
+  sidebar link in `web/index.html`.
+- **Docs:** `LICENSE-EULA.md` rewritten for the single Enterprise package (US$15,000 one-time per
+  order, every 1.x update included, 2.0+ yearly from US$5,000/year) and mirrored in
+  `pro/LICENSE-EULA.md`; `LICENSING.md` customer guide; `pro/README.md` updated; README sections and
+  `.env.example` notes.
+- **Tests:** `test_watch.py` and `test_licensing.py` added (RFC 8032 vectors, fingerprint stability
+  and fallbacks, binding tolerance, machine-code roundtrip, every refusal path, unlicensed route
+  gating, licensed routes, file-change re-check, private-key leak guard, CLI keygen/issue).
+  605 tests collected: 604 pass and one POSIX-only test is skipped on win32.
+
 ## v0.7.0 — model providers
 
 - **Owner-configured providers only.** Providers live only in the git-ignored

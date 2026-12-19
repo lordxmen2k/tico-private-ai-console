@@ -415,6 +415,64 @@ def catalog_url(provider: dict) -> str:
     return url
 
 
+def _extract_licence(item: dict):
+    """Read a licence name from a catalog entry (top level or card metadata)."""
+    sources = [item]
+    for nested_key in ("cardData", "card_data", "metadata"):
+        nested = item.get(nested_key)
+        if isinstance(nested, dict):
+            sources.append(nested)
+    for source in sources:
+        for key in ("license", "licence"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+            if isinstance(value, dict):
+                for inner in ("name", "id", "label"):
+                    text = value.get(inner)
+                    if isinstance(text, str) and text.strip():
+                        return text.strip()
+            if isinstance(value, list):
+                names = [str(part).strip() for part in value if isinstance(part, str) and part.strip()]
+                if names:
+                    return ", ".join(names)
+    return None
+
+
+def _extract_size_bytes(item: dict):
+    """Read an approximate model size in bytes when the catalog provides one."""
+    def as_size(value):
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+        if isinstance(value, float) and not isinstance(value, bool) and value > 0:
+            return int(value)
+        return None
+
+    for key in ("size_bytes", "size", "usedStorage", "used_storage", "storage_size"):
+        found = as_size(item.get(key))
+        if found:
+            return found
+    safetensors = item.get("safetensors")
+    if isinstance(safetensors, dict):
+        found = as_size(safetensors.get("total"))
+        if found:
+            return found
+    size = item.get("size")
+    if isinstance(size, dict):
+        found = as_size(size.get("bytes"))
+        if found:
+            return found
+    return None
+
+
+def _extract_date(item: dict, keys) -> str | None:
+    for key in keys:
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
 def _extract_models(doc):
     if isinstance(doc, list):
         raw = doc
@@ -446,6 +504,7 @@ def _extract_models(doc):
             return value if isinstance(value, int) and not isinstance(value, bool) else None
 
         gated = item.get("gated")
+        size_bytes = _extract_size_bytes(item)
         models.append({
             "id": model_id,
             "name": model_id,
@@ -454,10 +513,39 @@ def _extract_models(doc):
             "pipeline_tag": item.get("pipeline_tag") if isinstance(item.get("pipeline_tag"), str) else None,
             "private": item.get("private") if isinstance(item.get("private"), bool) else None,
             "gated": gated if isinstance(gated, (bool, str)) else None,
+            "created_at": _extract_date(item, ("createdAt", "created_at")),
+            "last_modified": _extract_date(item, ("lastModified", "last_modified")),
+            "licence": _extract_licence(item),
+            "size_bytes": size_bytes,
+            "size_gb": round(size_bytes / (1024 ** 3), 2) if size_bytes else None,
         })
     if raw and not models:
         return None, "Provider returned malformed data — no usable model entries."
     return models, None
+
+
+def provider_url(provider: dict, path: str) -> str:
+    """Build a URL for one path on the configured provider host (HTTPS only)."""
+    cleaned = None
+    if isinstance(path, str):
+        candidate = path.strip()
+        if candidate and not any(ch in candidate for ch in ("\r", "\n", "\x00", "\\")):
+            cleaned = candidate
+    if cleaned is None or not cleaned.startswith("/") or cleaned.startswith("//"):
+        raise ProviderConfigError("the request path must start with a single /")
+    if "://" in cleaned or "?" in cleaned or "#" in cleaned:
+        raise ProviderConfigError("the request path must stay on the provider host")
+    base = str(provider.get("base_url") or "").rstrip("/")
+    url = base + cleaned
+    base_parts = urllib.parse.urlsplit(base)
+    final_parts = urllib.parse.urlsplit(url)
+    if final_parts.scheme != "https":
+        raise ProviderConfigError("the provider URL must use https://")
+    if final_parts.username or final_parts.password:
+        raise ProviderConfigError("the provider URL must not contain user information")
+    if final_parts.netloc != base_parts.netloc:
+        raise ProviderConfigError("the request path must stay on the provider host")
+    return url
 
 
 def _http_error_result(code: int, token) -> dict:
@@ -598,6 +686,123 @@ def fetch_provider_catalog(provider: dict, *, opener=None, now=None) -> dict:
     }
 
 
+def fetch_provider_json(provider: dict, path: str, *, opener=None, now=None) -> dict:
+    """Fetch one JSON document from an enabled provider host (read-only GET).
+
+    Uses the same safety rules as ``fetch_provider_catalog``: remote_catalog
+    providers only, HTTPS only, proxies disabled, redirects refused, short
+    timeout, response capped, token read at request time and redacted from
+    every error. Never raises. Returns ``{ok, status, http_status, doc, error,
+    fetched_at}``; a 404 is reported as ``status="not_found"``.
+    """
+    empty = {"ok": False, "status": "config_error", "http_status": None, "doc": None, "error": None}
+    if provider.get("kind") != "remote_catalog":
+        return {**empty, "error": "This provider kind is not a remote catalog."}
+    token, _source, token_error = resolve_token(provider)
+    if token_error:
+        return {**empty, "status": "token_missing", "error": redact(token_error)}
+    try:
+        url = provider_url(provider, path)
+    except (ProviderConfigError, ValueError) as error:
+        return {**empty, "error": redact(error)}
+    timeout_s = float(provider.get("timeout_s") or DEFAULT_TIMEOUT_S)
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": f"TicoConsole/{__version__}",
+    }
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    client = _opener() if opener is None else opener
+    try:
+        response = client.open(request, timeout=timeout_s)
+    except urllib.error.HTTPError as error:
+        code = int(getattr(error, "code", 0) or 0)
+        if code == 404:
+            return {
+                "ok": False, "status": "not_found", "http_status": 404, "doc": None,
+                "error": "The provider answered HTTP 404 — the page no longer exists.",
+            }
+        result = _http_error_result(code, token)
+        return {**result, "doc": None}
+    except _RedirectRefused:
+        return {
+            **empty, "status": "redirect", "doc": None,
+            "error": "The provider answered with a redirect — redirects are not followed.",
+        }
+    except urllib.error.URLError as error:
+        reason = error.reason
+        if isinstance(reason, TimeoutError):
+            return {
+                **empty, "status": "timeout",
+                "error": redact(f"Provider request timed out after {timeout_s:g} s.", token),
+            }
+        return {
+            **empty, "status": "unreachable",
+            "error": redact(f"Provider unreachable: {reason}", token),
+        }
+    except TimeoutError:
+        return {
+            **empty, "status": "timeout",
+            "error": redact(f"Provider request timed out after {timeout_s:g} s.", token),
+        }
+    except OSError as error:
+        return {
+            **empty, "status": "unreachable",
+            "error": redact(f"Provider unreachable: {error}", token),
+        }
+
+    try:
+        status_code = int(getattr(response, "status", 200) or 200)
+        body = response.read(MAX_RESPONSE_BYTES + 1)
+    except Exception as error:  # noqa: BLE001 - network reads can fail in many ways
+        return {
+            **empty, "status": "unreachable",
+            "error": redact(f"Provider unreachable: {error}", token),
+        }
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - closing a failed response
+                pass
+
+    if status_code == 404:
+        return {
+            "ok": False, "status": "not_found", "http_status": 404, "doc": None,
+            "error": "The provider answered HTTP 404 — the page no longer exists.",
+        }
+    if status_code != 200:
+        result = _http_error_result(status_code, token)
+        return {**result, "doc": None}
+    if len(body) > MAX_RESPONSE_BYTES:
+        return {
+            **empty, "status": "malformed", "http_status": status_code, "doc": None,
+            "error": "Provider returned malformed data — response too large.",
+        }
+    try:
+        doc = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return {
+            **empty, "status": "malformed", "http_status": status_code, "doc": None,
+            "error": "Provider returned malformed data — not valid JSON.",
+        }
+    if not isinstance(doc, dict):
+        return {
+            **empty, "status": "malformed", "http_status": status_code, "doc": None,
+            "error": "Provider returned malformed data — JSON is not an object.",
+        }
+    return {
+        "ok": True,
+        "status": "ok",
+        "http_status": status_code,
+        "doc": doc,
+        "error": None,
+        "fetched_at": _now_iso(now),
+    }
+
+
 # --------------------------------------------------------------------------- #
 # Cache (console/data/provider-cache.json)
 # --------------------------------------------------------------------------- #
@@ -679,6 +884,8 @@ def _cached_models(entry: dict) -> list[dict]:
     for item in raw:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str):
             continue
+        size_bytes = item.get("size_bytes")
+        size_bytes = size_bytes if isinstance(size_bytes, int) and not isinstance(size_bytes, bool) and size_bytes > 0 else None
         models.append({
             "id": item["id"],
             "name": item.get("name") if isinstance(item.get("name"), str) else item["id"],
@@ -687,6 +894,11 @@ def _cached_models(entry: dict) -> list[dict]:
             "pipeline_tag": item.get("pipeline_tag") if isinstance(item.get("pipeline_tag"), str) else None,
             "private": item.get("private") if isinstance(item.get("private"), bool) else None,
             "gated": item.get("gated") if isinstance(item.get("gated"), (bool, str)) else None,
+            "created_at": item.get("created_at") if isinstance(item.get("created_at"), str) else None,
+            "last_modified": item.get("last_modified") if isinstance(item.get("last_modified"), str) else None,
+            "licence": item.get("licence") if isinstance(item.get("licence"), str) else None,
+            "size_bytes": size_bytes,
+            "size_gb": round(size_bytes / (1024 ** 3), 2) if size_bytes else None,
         })
     return models
 
@@ -818,6 +1030,11 @@ def remote_catalog_payload(data_dir: str | None, *, now=None) -> dict:
                 "pipeline_tag": model.get("pipeline_tag"),
                 "private": model.get("private"),
                 "gated": model.get("gated"),
+                "created_at": model.get("created_at"),
+                "last_modified": model.get("last_modified"),
+                "licence": model.get("licence"),
+                "size_bytes": model.get("size_bytes"),
+                "size_gb": model.get("size_gb"),
             })
     return {
         "providers": provider_rows,
