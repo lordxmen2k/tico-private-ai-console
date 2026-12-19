@@ -14,6 +14,9 @@ data/
 .DS_Store
 Thumbs.db
 
-# Local secrets
+# Local secrets — real env files and key material are never committed
 .env
+.env.*
+!.env.example
 *.local
+record-key.txt

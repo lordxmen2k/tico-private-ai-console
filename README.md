@@ -42,6 +42,19 @@ python -m tico_console --verify-record FILE.json # recompute a record's HMAC-SHA
 
 Tests: `cd core` then `python -m pytest -q` (302 tests; 301 pass and one POSIX-only test is skipped on the win32 host).
 
+## Environment template (`.env.example`)
+
+The console does not load `.env` files; it reads its environment from the process that starts it.
+`console/.env.example` lists every variable the code reads — `TICO_CONSOLE_DATA_DIR`,
+`TICO_CONSOLE_RECORD_KEY`, `TICO_CONSOLE_SCOPE`, plus the inherited `PATH` and `PATHEXT` used only
+by optional runtime detection — with defaults and one-line explanations, using placeholders only.
+Copy it to `console/.env` (git-ignored) and set the values in your shell or launcher. `.gitignore`
+keeps `.env`, `.env.*` (except `.env.example`), `record-key.txt` and the whole `console/data/`
+directory out of the repository. Local defaults written into the git-ignored data directory: a
+fresh owner-held key in `console/data/record-key.txt` (never printed or committed) and
+`console/data/docsearch.json` with the retrieval defaults; `console/data/probe.json` is
+deliberately absent so runtime detection stays unconfigured.
+
 ## Container image (v0.6)
 
 `Dockerfile` and `.dockerignore` in this folder build a small container image from the official

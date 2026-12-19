@@ -121,6 +121,11 @@ It prints the URL and opens your default browser on `http://127.0.0.1:8788/`.
 | `--verbose` | Log every request |
 | `--version` | Print the version |
 
+The console does not load `.env` files; `console/.env.example` is a placeholder-only template for
+the shell or launcher (variables read: `TICO_CONSOLE_DATA_DIR`, `TICO_CONSOLE_RECORD_KEY`,
+`TICO_CONSOLE_SCOPE`, plus the inherited `PATH` / `PATHEXT` used only when
+`console/data/probe.json` is present).
+
 Stop it with Ctrl+C. By default it binds `127.0.0.1` only — it is not reachable from other
 machines. `--host 0.0.0.0` is an explicit container-only opt-in; the host side must still publish
 the port on `127.0.0.1` only, and the runtime loopback rule is unchanged.
