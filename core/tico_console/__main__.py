@@ -8,7 +8,7 @@ import argparse
 import threading
 import webbrowser
 
-from . import __version__, localdata
+from . import __version__, localdata, runtime
 from .server import DEFAULT_PORT, HOST, create_server
 
 
@@ -17,7 +17,9 @@ def main(argv: list[str] | None = None) -> int:
         prog="tico_console",
         description=(
             "Tico Private AI Console — local web console. "
-            "v0.3: live machine check, real local file verification against console/data, "
+            "v0.4: live machine check, real local file verification against console/data, "
+            "loopback-runtime chat, document search, speed measurement and the "
+            "three-question acceptance test (all need console/data/runtime.json), "
             "and a labelled synthetic fixture when no local data directory exists."
         ),
     )
@@ -40,6 +42,11 @@ def main(argv: list[str] | None = None) -> int:
     url = f"http://{host}:{port}/"
     print(f"Tico Private AI Console {__version__}")
     print(f"Data directory: {data_dir} ({'local data' if localdata.is_local_mode(data_dir) else 'not configured — synthetic fixture'})")
+    runtime_cfg = runtime.load_runtime_config(data_dir)
+    if runtime_cfg["configured"]:
+        print(f"Runtime: {runtime_cfg['base_url']} · model {runtime_cfg['model']} (loopback only)")
+    else:
+        print(f"Runtime: {runtime_cfg['notice']}")
     print(f"Open {url}   (Ctrl+C to stop)")
     if not args.no_open:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()

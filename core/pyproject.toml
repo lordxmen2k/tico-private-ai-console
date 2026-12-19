@@ -1,7 +1,7 @@
 [project]
 name = "tico-console"
-version = "0.3.0"
-description = "Tico Private AI Console — local verification and deployment console for private AI (v0.3: live machine probe, real local file verification against console/data, and a labelled synthetic fixture fallback)."
+version = "0.4.0"
+description = "Tico Private AI Console — local verification and deployment console for private AI (v0.4: live machine probe, real local file verification against console/data, loopback-runtime chat, document search, speed measurement and acceptance test, with a labelled synthetic fixture fallback)."
 requires-python = ">=3.10"
 dependencies = []
 license = "Apache-2.0"

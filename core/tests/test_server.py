@@ -152,13 +152,15 @@ def test_head_request_has_no_body(live_server):
     assert int(headers["Content-Length"]) > 0
 
 
-def test_post_is_rejected(live_server):
+def test_post_is_rejected_on_read_only_routes(live_server):
+    # Only the five local-runtime action routes accept POST; everything else is 404.
     request = urllib.request.Request(
         live_server["base"] + "/api/machine", data=b"{}", method="POST"
     )
     with pytest.raises(urllib.error.HTTPError) as error:
         urllib.request.urlopen(request, timeout=5)
-    assert error.value.code == 501
+    assert error.value.code == 404
+    assert json.loads(error.value.read()) == {"error": "not_found"}
 
 
 # --------------------------------------------------------------------------- #

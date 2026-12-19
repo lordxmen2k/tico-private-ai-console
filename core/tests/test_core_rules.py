@@ -83,18 +83,47 @@ def test_core_imports_stdlib_only():
             assert top in sys.stdlib_module_names, f"{path} imports non-stdlib {name}"
 
 
+NETWORK_MODULE = "runtime.py"
+
+
 def test_core_has_no_network_client_code():
     for path in _py_files(PACKAGE):
         source = path.read_text(encoding="utf-8")
-        for name in _imports(path):
-            assert name not in FORBIDDEN_NET_IMPORTS, f"{path} imports {name}"
         for token in ("urlopen(", "urlretrieve(", "socket.socket(", "create_connection("):
             assert token not in source, f"{path} contains {token}"
+        if path.name == NETWORK_MODULE:
+            continue
+        for name in _imports(path):
+            assert name not in FORBIDDEN_NET_IMPORTS, f"{path} imports {name}"
+            # urllib.parse is URL string parsing, not a network client.
+            assert not (name.startswith("urllib") and name != "urllib.parse"), f"{path} imports {name}"
     server = (PACKAGE / "server.py").read_text(encoding="utf-8")
     assert 'HOST = "127.0.0.1"' in server
     assert "Content-Security-Policy" in server
     assert "default-src 'self'" in server
     assert "connect-src 'self'" in server
+
+
+def test_only_runtime_module_talks_to_the_loopback_runtime():
+    """runtime.py is the one module allowed a network client, and it is loopback-only."""
+    runtime_path = PACKAGE / NETWORK_MODULE
+    runtime_source = runtime_path.read_text(encoding="utf-8")
+    runtime_imports = _imports(runtime_path)
+    assert "urllib.request" in runtime_imports
+    assert runtime_imports & {"socket", "http.client", "ssl"} == set(), runtime_imports
+    assert 'LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")' in runtime_source
+    assert "RUNTIME_FEATURE = True" in runtime_source
+    assert "ProxyHandler({})" in runtime_source
+    assert "_RefuseRedirect" in runtime_source
+    assert "require_loopback(url)" in runtime_source
+    # No other module may import any network client.
+    for path in _py_files(PACKAGE):
+        if path.name == NETWORK_MODULE:
+            continue
+        imported = _imports(path)
+        assert not any(name.startswith("urllib") and name != "urllib.parse" for name in imported), path
+        assert "http.client" not in imported, path
+        assert "socket" not in imported, path
 
 
 def test_core_has_no_third_party_vendor_names():
@@ -136,7 +165,8 @@ def test_web_assets_make_no_external_requests():
         assert "WebSocket" not in text, path
         assert "sendBeacon" not in text, path
     js = (WEB / "app.js").read_text(encoding="utf-8")
-    assert re.findall(r"fetch\(([^,)]+)", js) == ["path"]
+    fetch_calls = re.findall(r"fetch\(([^,)]+)", js)
+    assert fetch_calls and all(call.strip() == "path" for call in fetch_calls), fetch_calls
     assert re.findall(r'api\("(/api/[a-z-]+)', js)
 
 
@@ -155,19 +185,29 @@ def test_fixture_data_lives_in_one_module():
 
 def test_web_ui_states_data_source_on_every_screen():
     index = (WEB / "index.html").read_text(encoding="utf-8")
-    for route in ("check", "need", "models", "check-record", "install", "deployment", "home"):
+    routes = (
+        "check", "need", "models", "check-record", "install", "deployment", "home",
+        "chat", "documents", "benchmark", "acceptance",
+    )
+    for route in routes:
         assert f'data-screen="{route}"' in index, route
     for banner in ("bannerCheck", "bannerNeed", "bannerModels", "bannerRecord",
-                   "bannerInstall", "bannerDeployment", "bannerHome"):
+                   "bannerInstall", "bannerDeployment", "bannerHome",
+                   "bannerChat", "bannerDocs", "bannerBench", "bannerAccept"):
         assert f'id="{banner}"' in index, banner
     assert 'id="sourceChip"' in index
+    assert 'id="runtimeChip"' in index
     assert 'id="installVerify"' in index and 'id="fileInput"' in index
     assert "SAMPLE DATA" not in index  # banners are filled from the live payload
+    for note in ("chatRuntimeNote", "docsRuntimeNote", "benchRuntimeNote", "acceptRuntimeNote"):
+        assert f'id="{note}"' in index, note
     js = (WEB / "app.js").read_text(encoding="utf-8")
     for needle in ('"/api/needs"', '"/api/catalog?', '"/api/check-record?', '"/api/install?',
-                   '"/api/deployment?', '"/api/feed?"'):
+                   '"/api/deployment?', '"/api/feed?"', '"/api/runtime"', '"/api/chat',
+                   '"/api/documents', '"/api/benchmark', '"/api/acceptance'):
         assert needle in js, needle
-    for label in ("SYNTHETIC FIXTURE", "REAL LOCAL DATA", "LIVE PROBE", "STATIC OPTIONS"):
+    for label in ("SYNTHETIC FIXTURE", "REAL LOCAL DATA", "LIVE PROBE", "STATIC OPTIONS",
+                  "No runtime configured"):
         assert label in js, label
 
 

@@ -5,7 +5,10 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const STORAGE_KEY = "tico.console.v03.state";
-  const ROUTES = ["check", "need", "models", "check-record", "install", "deployment", "home"];
+  const ROUTES = [
+    "check", "need", "models", "check-record", "install", "deployment", "home",
+    "chat", "documents", "benchmark", "acceptance",
+  ];
   const TITLES = {
     check: "Step 1 of 6 — Machine check",
     need: "Step 2 of 6 — What you need",
@@ -14,6 +17,10 @@
     install: "Step 5 of 6 — Install & wire",
     deployment: "Step 6 of 6 — Deployment record",
     home: "Home — after setup",
+    chat: "Local runtime — Chat",
+    documents: "Local runtime — Document search",
+    benchmark: "Local runtime — Speed measurement",
+    acceptance: "Local runtime — Acceptance test",
   };
   const BANNERS = {
     check: "bannerCheck",
@@ -23,6 +30,10 @@
     install: "bannerInstall",
     deployment: "bannerDeployment",
     home: "bannerHome",
+    chat: "bannerChat",
+    documents: "bannerDocs",
+    benchmark: "bannerBench",
+    acceptance: "bannerAccept",
   };
   const SAMPLE_HOST = "Sample client · Northwind Trading Co. · M-0000 (sample)";
 
@@ -47,6 +58,16 @@
   let installTimer = null;
   let installPaused = false;
   const screenSource = {};
+  let runtimeData = null;
+  let chatStatus = null;
+  let chatMessages = [];
+  let chatBusy = false;
+  let docsStatus = null;
+  let docsBusy = false;
+  let benchStatus = null;
+  let benchBusy = false;
+  let acceptStatus = null;
+  let acceptBusy = false;
 
   function defaultState() {
     return { need: "documents", model: null, context: 8000, installed: false, file: null };
@@ -139,6 +160,136 @@
     return response.json();
   }
 
+  async function apiPost(path, body) {
+    const response = await fetch(path, {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch (_err) {
+      payload = null;
+    }
+    if (!response.ok || !payload) {
+      const message = (payload && (payload.error || payload.error_code)) || ("server answered " + response.status);
+      const error = new Error(message);
+      error.payload = payload;
+      error.status = response.status;
+      throw error;
+    }
+    return payload;
+  }
+
+  async function apiStream(path, body, onEvent) {
+    const response = await fetch(path, {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    const type = (response.headers.get("Content-Type") || "").toLowerCase();
+    if (!response.ok || type.indexOf("application/json") >= 0) {
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_err) {
+        payload = null;
+      }
+      return { ok: false, status: response.status, payload: payload };
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let sawDone = false;
+    let sawError = null;
+    const emit = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      let event;
+      try {
+        event = JSON.parse(trimmed);
+      } catch (_err) {
+        return;
+      }
+      if (event.type === "done") sawDone = true;
+      if (event.type === "error") sawError = event.error || "runtime error";
+      if (onEvent) onEvent(event);
+    };
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf("\n")) >= 0) {
+        emit(buffer.slice(0, index));
+        buffer = buffer.slice(index + 1);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) emit(buffer);
+    return { ok: sawDone && !sawError, status: response.status, error: sawError };
+  }
+
+  function fmtMaybe(value) {
+    if (value === null || value === undefined) return "—";
+    return String(value);
+  }
+
+  function fmtBytes(value) {
+    const size = Number(value);
+    if (!Number.isFinite(size)) return "—";
+    if (size < 1024) return size + " B";
+    if (size < 1024 * 1024) return (size / 1024).toFixed(1) + " KB";
+    return (size / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function runtimeParams() {
+    const params = new URLSearchParams();
+    if (state.model) params.set("model", state.model);
+    params.set("need", state.need || "documents");
+    params.set("context", String(state.context));
+    if (state.file) params.set("file", state.file);
+    return params;
+  }
+
+  function updateRuntimeChip(data) {
+    const chip = $("runtimeChip");
+    const text = $("runtimeChipText");
+    if (!chip || !text) return;
+    const configured = Boolean(data && data.configured);
+    chip.className = "chip " + (configured ? "src-runtime" : "src-noruntime");
+    if (configured) {
+      text.textContent = "Runtime · " + (data.host_label || "loopback") + " · " + (data.runtime_model || "model");
+    } else {
+      text.textContent = "No runtime configured";
+    }
+  }
+
+  function renderRuntimeNote(node, data, allowed) {
+    if (!node) return;
+    const parts = [];
+    if (!data.configured) {
+      parts.push(data.runtime_notice || "No runtime configured — create console/data/runtime.json with a loopback base_url and a model id.");
+      if (data.mode === "fixture" && data.error) parts.push(data.error);
+    } else if (!allowed && (data.refusal || data.error)) {
+      parts.push(data.refusal || data.error);
+    }
+    if (!parts.length) {
+      node.hidden = true;
+      clear(node);
+      return;
+    }
+    node.hidden = false;
+    clear(node);
+    node.appendChild(el("b", null, data.configured ? "Not available —" : "Runtime —"));
+    node.appendChild(document.createTextNode(" " + parts.join(" ")));
+  }
+
   function setChildren(node, children) {
     clear(node);
     for (const child of children) node.appendChild(child);
@@ -218,20 +369,20 @@
     }
 
     if (appMode === "local") {
-      $("sideMode").textContent = "v0.3 · local data (console/data)";
+      $("sideMode").textContent = "v0.4 · local data (console/data)";
       $("planName").textContent = "LOCAL";
       $("planRenew").hidden = true;
       $("planRenew").textContent = "";
       $("planTiny").textContent = "No plan configured";
     } else if (appMode === "fixture") {
-      $("sideMode").textContent = "v0.3 · synthetic fixture (placeholder)";
+      $("sideMode").textContent = "v0.4 · synthetic fixture (placeholder)";
       const plan = needsData && needsData.plan;
       $("planName").textContent = plan ? plan.tier + " · SAMPLE" : "PRO · SAMPLE";
       $("planRenew").hidden = false;
       $("planRenew").textContent = plan ? "Renews " + plan.renews : "Renews 18 Dec 2027";
       $("planTiny").textContent = "Sample licence — demo only";
     } else {
-      $("sideMode").textContent = "v0.3 · reading…";
+      $("sideMode").textContent = "v0.4 · reading…";
       $("planName").textContent = "TICO INTERNET";
       $("planRenew").hidden = true;
       $("planRenew").textContent = "";
@@ -246,6 +397,10 @@
       install: Boolean(state.installed),
       deployment: Boolean(state.installed),
       home: Boolean(state.installed),
+      chat: Boolean(state.installed),
+      documents: Boolean(state.installed),
+      benchmark: Boolean(state.installed),
+      acceptance: Boolean(state.installed),
     };
     for (const link of document.querySelectorAll("#nav a.step")) {
       const r = link.dataset.route;
@@ -927,7 +1082,7 @@
       "note-box",
       data.awaiting_file
         ? "Point at a model file above, then choose Verify file. Nothing is downloaded or installed."
-        : (data.acceptance_note || "No acceptance test is run in v0.3.")
+        : (data.acceptance_note || "No acceptance test is run from this screen — use the Local runtime screens.")
     ));
 
     if (data.awaiting_file) {
@@ -1052,15 +1207,55 @@
     h3.style.margin = "14px 0 4px";
     doc.appendChild(h3);
     const acceptance = data.acceptance || {};
+    const accStatus = acceptance.status || "not_run";
+    const accHead = el("div", "doc-top");
+    accHead.style.marginBottom = "6px";
+    accHead.appendChild(pill(
+      acceptance.label || "NOT RUN",
+      accStatus === "recorded" ? "ok" : accStatus === "incomplete" ? "bad" : "warn"
+    ));
+    if (acceptance.run_at_label) {
+      accHead.appendChild(el("span", "small dim", "run " + acceptance.run_at_label));
+    }
+    doc.appendChild(accHead);
     if (acceptance.questions && acceptance.questions.length) {
       const qa = el("div", "qa");
       for (const q of acceptance.questions) {
         const row = el("div", "qarow");
         const text = el("div", "qtext");
-        text.appendChild(el("b", null, q.question));
-        text.appendChild(el("span", null, "↳ answered: " + q.answer + " · " + q.citation));
+        text.appendChild(el("b", null, (q.n ? q.n + ". " : "") + q.question));
+        if (q.error) {
+          text.appendChild(el("span", "a-error", "Failed: " + q.error));
+          row.appendChild(text);
+          row.appendChild(pill("✕ failed", "bad"));
+          qa.appendChild(row);
+          continue;
+        }
+        text.appendChild(el("span", null, "↳ " + (q.answer || "")));
+        const cites = q.citations || [];
+        const markers = q.cited_markers || [];
+        if (cites.length) {
+          for (const cite of cites) {
+            const used = markers.includes(cite.marker);
+            text.appendChild(el("span", "a-meta",
+              "[" + cite.marker + "] " + cite.file + " · lines " + cite.start_line + "–" + cite.end_line +
+              " · " + (used ? "cited in answer" : "sent, not cited")
+            ));
+          }
+        } else {
+          text.appendChild(el("span", "a-meta", "No indexed chunk matched this question."));
+        }
+        text.appendChild(el("span", "a-meta",
+          "TTFT " + fmtMaybe(q.ttft_ms) + " ms · total " + fmtMaybe(q.total_ms) + " ms" +
+          (q.decode_tps !== null && q.decode_tps !== undefined ? " · decode " + fmtNum(q.decode_tps) + " t/s" : "") +
+          (q.completion_tokens !== null && q.completion_tokens !== undefined ? " · " + q.completion_tokens + " tokens" : "") +
+          " · reviewer decision: " + (q.reviewer_decision === "not_recorded" ? "not recorded" : fmtMaybe(q.reviewer_decision))
+        ));
         row.appendChild(text);
-        row.appendChild(pill("✓ " + q.seconds + " s", "ok"));
+        row.appendChild(pill(
+          q.seconds !== null && q.seconds !== undefined ? "✓ " + q.seconds + " s" : "✓ answered",
+          "ok"
+        ));
         qa.appendChild(row);
       }
       doc.appendChild(qa);
@@ -1068,6 +1263,11 @@
       const none = el("div", "note-box");
       none.textContent = acceptance.note || "No acceptance test was run.";
       doc.appendChild(none);
+    }
+    if (acceptance.note && acceptance.questions && acceptance.questions.length) {
+      const accNote = el("div", "note-box");
+      accNote.textContent = acceptance.note;
+      doc.appendChild(accNote);
     }
 
     const sigNote = el("div", "note-box");
@@ -1296,7 +1496,7 @@
             });
           } else {
             btn.disabled = true;
-            btn.title = "No action wired in v0.3";
+            btn.title = "Updates are not wired in this build";
           }
           row.appendChild(btn);
         }
@@ -1359,7 +1559,7 @@
     const note = el("div", "note-box");
     if (data.sample) {
       note.appendChild(el("b", null, "The weekly check compares the model file on disk with the signed hash."));
-      note.appendChild(document.createTextNode(" If it differs, the console stops the model and tells you before you chat with it. (Designed behaviour — sample data in v0.3.)"));
+      note.appendChild(document.createTextNode(" If it differs, the console stops the model and tells you before you chat with it. (Designed behaviour — sample data.)"));
     } else {
       note.appendChild(el("b", null, "Every check compares the model file on disk with the SHA-256 pin in console/data/pins.json."));
       note.appendChild(document.createTextNode(" If it differs, the file is refused before it can be installed."));
@@ -1391,6 +1591,853 @@
     }
     setBanner("home", data, localText);
     if (currentRoute === "home") renderHome(data);
+  }
+
+  // ------------------------------------------------------------------ //
+  // 08 — Local runtime: Chat
+  // ------------------------------------------------------------------ //
+
+  function chatMetaText(fields) {
+    const f = fields || {};
+    const parts = [];
+    if (f.ttft_ms !== null && f.ttft_ms !== undefined) parts.push("TTFT " + f.ttft_ms + " ms");
+    if (f.total_ms !== null && f.total_ms !== undefined) parts.push("total " + f.total_ms + " ms");
+    if (f.decode_tps !== null && f.decode_tps !== undefined) parts.push("decode " + fmtNum(f.decode_tps) + " t/s");
+    if (f.completion_tokens !== null && f.completion_tokens !== undefined) parts.push(f.completion_tokens + " tokens");
+    if (f.finish_reason) parts.push("finish " + f.finish_reason);
+    return parts.join(" · ");
+  }
+
+  function renderChatLog() {
+    const log = $("chatLog");
+    clear(log);
+    if (!chatMessages.length) {
+      let text = "No runtime configured — create console/data/runtime.json with a loopback base_url and a model id.";
+      if (chatStatus && chatStatus.allowed) {
+        text = "No messages yet. Ask the verified model — the question goes only to the loopback runtime at " +
+          (chatStatus.host_label || "127.0.0.1") + " and the reply streams here as it arrives.";
+      } else if (chatStatus) {
+        text = chatStatus.refusal || chatStatus.runtime_notice || text;
+      }
+      log.appendChild(el("div", "empty-state", text));
+      return;
+    }
+    for (const msg of chatMessages) {
+      const node = el("div", "msg " + msg.role);
+      if (msg.role === "error") {
+        node.appendChild(el("span", "msg-meta", "problem"));
+      } else if (msg.role === "assistant") {
+        node.appendChild(el("span", "msg-meta", "runtime · " + (msg.host || (chatStatus && chatStatus.host_label) || "loopback")));
+      }
+      const body = el("div", "msg-body", msg.text || (msg.streaming ? "…" : ""));
+      node.appendChild(body);
+      msg.bodyEl = body;
+      if (msg.meta) {
+        const metaNode = el("span", "msg-meta msg-meta-ok", msg.meta);
+        node.appendChild(metaNode);
+        msg.metaEl = metaNode;
+      }
+      log.appendChild(node);
+    }
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function renderChatSide(data) {
+    const side = $("chatSide");
+    clear(side);
+    side.appendChild(el("h3", null, "What this chat is tied to"));
+    const record = data.record;
+    const kv = el("div", "kv tight");
+    const rows = [];
+    if (record) {
+      rows.push(["Model", [record.model_name + " · " + record.quant]]);
+      rows.push(["File", [el("span", "mono", record.file_name)]]);
+      rows.push(["SHA-256", [el("span", "mono", record.sha256)]]);
+      rows.push(["Verified", [record.verified_at_label + " · record " + record.record_id]]);
+      rows.push(["Runtime model", [el("span", "mono", record.runtime_model || "—")]]);
+      rows.push(["Host", [(record.host_label || "—") + " (loopback only)"]]);
+    } else {
+      rows.push(["Verified model", [state.model ? "not verified" : "no model selected"]]);
+    }
+    rows.push(["Allowed hosts", [
+      (data.allowed_hosts || ["127.0.0.1", "::1", "localhost"]).join(", ") + " — any other host is refused",
+    ]]);
+    kvRows(kv, rows);
+    side.appendChild(kv);
+    const note = el("div", "note-box");
+    if (record) {
+      note.appendChild(el("b", null, "Tied to the verified file."));
+      note.appendChild(document.createTextNode(
+        " The check record above is the hash verified on disk; a changed file is refused before chat. " +
+        "Requests go only to " + (record.host_label || "127.0.0.1") + ", no API key is sent, and no retry is attempted on failure."
+      ));
+    } else {
+      note.appendChild(el("b", null, "No verified model."));
+      note.appendChild(document.createTextNode(
+        " " + (data.refusal || data.runtime_notice || "Verify a model file in Install & wire first.")
+      ));
+    }
+    side.appendChild(note);
+  }
+
+  async function showChat() {
+    const data = await api("/api/chat?" + runtimeParams().toString());
+    chatStatus = data;
+    if (data.mode) appMode = data.mode;
+    updateRuntimeChip(data);
+    setBanner("chat", data,
+      data.configured
+        ? "questions go only to the loopback runtime configured in console/data/runtime.json; the answer streams from it. No retry, no telemetry."
+        : "no runtime configured — nothing is sent anywhere and nothing is invented.");
+    renderRuntimeNote($("chatRuntimeNote"), data, data.allowed);
+    const allowed = Boolean(data.allowed);
+    $("chatInput").disabled = !allowed;
+    $("chatSend").disabled = !allowed || chatBusy;
+    $("chatHint").textContent = allowed
+      ? "Loopback runtime at " + (data.host_label || "127.0.0.1") + " · model " + (data.runtime_model || "—") +
+        " · replies stream as they arrive · no retries · no history stored"
+      : (data.refusal || data.runtime_notice || "No runtime configured — create console/data/runtime.json with a loopback base_url and a model id.");
+    $("chatFoot").textContent = data.configured
+      ? "Runtime on loopback at " + (data.host_label || "127.0.0.1") + " · model " + (data.runtime_model || "—") +
+        " · the conversation lives in this page only"
+      : "No runtime configured — no request can be sent.";
+    renderChatSide(data);
+    renderChatLog();
+    updateChrome(currentRoute);
+  }
+
+  async function sendChat() {
+    if (chatBusy) return;
+    if (!chatStatus || !chatStatus.allowed) return;
+    const input = $("chatInput");
+    const question = input.value.trim();
+    if (!question) {
+      $("chatHint").textContent = "Type a question first.";
+      return;
+    }
+    const history = chatMessages
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .slice(-16)
+      .map((m) => ({ role: m.role, content: m.text }));
+    chatMessages.push({ role: "user", text: question });
+    const assistant = { role: "assistant", text: "", streaming: true, meta: "", host: chatStatus.host_label };
+    chatMessages.push(assistant);
+    input.value = "";
+    renderChatLog();
+    chatBusy = true;
+    $("chatSend").disabled = true;
+    $("chatSend").textContent = "…";
+    $("chatHint").textContent = "Waiting for the loopback runtime — the answer streams here as it arrives; no retry.";
+    let doneFields = null;
+    let streamError = null;
+    const paint = () => {
+      if (assistant.bodyEl) assistant.bodyEl.textContent = assistant.text || "…";
+      const log = $("chatLog");
+      log.scrollTop = log.scrollHeight;
+    };
+    try {
+      const result = await apiStream("/api/chat", {
+        model: state.model,
+        need: state.need,
+        context: state.context,
+        file: state.file,
+        question: question,
+        messages: history,
+      }, (event) => {
+        if (event.type === "delta" && typeof event.text === "string") {
+          assistant.text += event.text;
+          paint();
+        } else if (event.type === "done") {
+          doneFields = event;
+        } else if (event.type === "error") {
+          streamError = event.error || "runtime error";
+        } else if (event.type === "meta") {
+          if (event.host_label) assistant.host = event.host_label;
+        }
+      });
+      if (!result.ok) {
+        const payload = result.payload || null;
+        const message = (payload && (payload.error || payload.refusal)) || result.error || streamError || "the stream ended without a reply";
+        assistant.role = "error";
+        assistant.text = "Could not get an answer — " + message + " (no retry was made)";
+        assistant.meta = "";
+        assistant.streaming = false;
+        renderChatLog();
+        $("chatHint").textContent = "Failed — " + message + " (no retry was made).";
+      } else {
+        if (!assistant.text) assistant.text = "(empty answer)";
+        assistant.streaming = false;
+        assistant.meta = chatMetaText(doneFields || {});
+        renderChatLog();
+        $("chatHint").textContent = "Answered — " + assistant.text.length + " characters" +
+          (assistant.meta ? " · " + assistant.meta : "") +
+          " · nothing is stored outside this page.";
+      }
+    } catch (error) {
+      assistant.role = "error";
+      assistant.text = "Could not get an answer — " + error.message + " (no retry was made)";
+      assistant.meta = "";
+      assistant.streaming = false;
+      renderChatLog();
+      $("chatHint").textContent = "Failed — " + error.message + " (no retry was made).";
+    } finally {
+      chatBusy = false;
+      $("chatSend").disabled = !(chatStatus && chatStatus.allowed);
+      $("chatSend").textContent = "Send";
+    }
+  }
+
+  function clearChat() {
+    if (chatBusy) return;
+    chatMessages = [];
+    renderChatLog();
+    if (chatStatus && chatStatus.allowed) {
+      $("chatHint").textContent = "Loopback runtime at " + (chatStatus.host_label || "127.0.0.1") + " · model " +
+        (chatStatus.runtime_model || "—") + " · replies stream as they arrive · no retries · no history stored";
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // 09 — Local runtime: Document search
+  // ------------------------------------------------------------------ //
+
+  function renderIndexPanel(data) {
+    const box = $("docsIndexResult");
+    clear(box);
+    const index = data && data.index;
+    if (!index) {
+      box.appendChild(el("div", "empty-state",
+        "No folder indexed yet. Type a folder path above (relative to the console data directory, or absolute) and choose Index folder. " +
+        "Only UTF-8 text files are indexed; binary and unknown formats are skipped and listed."
+      ));
+      $("docsFoot").textContent = "No folder indexed yet.";
+      return;
+    }
+    box.appendChild(el("div", "docs-section-title",
+      "Index · " + (index.folder || "—") + " · " + (index.indexed_at_label || index.indexed_at || "") +
+      " · " + fmtMaybe(index.files) + " files · " + fmtMaybe(index.chunks) + " chunks · " + fmtMaybe(index.chars) + " chars"
+    ));
+    const indexed = index.indexed || [];
+    box.appendChild(el("div", "docs-section-title", "Indexed (" + indexed.length + ")"));
+    if (!indexed.length) {
+      box.appendChild(el("div", "small dim", "No text files were indexed from this folder."));
+    }
+    for (const item of indexed) {
+      const row = el("div", "docs-row");
+      row.appendChild(el("span", "fname", item.file));
+      row.appendChild(el("span", "meta",
+        fmtBytes(item.bytes) + " · " + fmtMaybe(item.chars) + " chars · " + fmtMaybe(item.chunks) + " chunk" + (item.chunks === 1 ? "" : "s")
+      ));
+      box.appendChild(row);
+    }
+    const skipped = index.skipped || [];
+    box.appendChild(el("div", "docs-section-title", "Skipped (" + skipped.length + ")"));
+    if (!skipped.length) {
+      box.appendChild(el("div", "small dim", "Nothing was skipped."));
+    }
+    for (const item of skipped) {
+      const row = el("div", "docs-row skip");
+      row.appendChild(el("span", "fname", item.file));
+      row.appendChild(el("span", "meta", item.reason || "skipped"));
+      box.appendChild(row);
+    }
+    $("docsFoot").textContent =
+      "Indexed " + fmtMaybe(index.files) + " files · " + fmtMaybe(index.chunks) + " chunks from " + (index.folder || "—") +
+      " · " + fmtMaybe(index.skipped_count !== undefined ? index.skipped_count : skipped.length) + " skipped · local, read-only";
+  }
+
+  function renderDocsNote(data) {
+    const note = $("docsRuntimeNote");
+    if (!note) return;
+    if (data.configured && data.mode !== "fixture") {
+      note.hidden = true;
+      clear(note);
+      return;
+    }
+    note.hidden = false;
+    clear(note);
+    note.appendChild(el("b", null, data.configured ? "Not available —" : "Runtime —"));
+    note.appendChild(document.createTextNode(" " + (
+      data.runtime_notice || "No runtime configured — create console/data/runtime.json with a loopback base_url and a model id."
+    )));
+    if (data.mode === "fixture" && data.error) note.appendChild(document.createTextNode(" " + data.error));
+  }
+
+  function updateDocsAskState() {
+    const data = docsStatus;
+    const ask = $("docsAsk");
+    const hint = $("docsAskHint");
+    if (!data) {
+      ask.disabled = true;
+      return;
+    }
+    if (data.ask_allowed) {
+      ask.disabled = docsBusy;
+      hint.textContent = "Ready — the question is matched against the indexed chunks; the matching chunks are sent with it and listed below as citations.";
+    } else {
+      ask.disabled = true;
+      hint.textContent = "Not ready — " + (data.ask_refusal || "the runtime, model or index is not ready.");
+    }
+  }
+
+  async function showDocuments() {
+    if (!docsStatus) {
+      const box = $("docsIndexResult");
+      clear(box);
+      box.appendChild(el("div", "empty-state", "Reading the local index…"));
+    }
+    const data = await api("/api/documents?" + runtimeParams().toString());
+    docsStatus = data;
+    if (data.mode) appMode = data.mode;
+    updateRuntimeChip(data);
+    setBanner("documents", data,
+      "the index is built locally from the folder you point at; questions go only to the configured loopback runtime; citations are the chunks sent with the prompt.");
+    renderDocsNote(data);
+    if (document.activeElement !== $("docsFolderInput") && data.index && data.index.folder) {
+      $("docsFolderInput").value = data.index.folder;
+    }
+    renderIndexPanel(data);
+    updateDocsAskState();
+    updateChrome(currentRoute);
+  }
+
+  async function indexDocuments() {
+    if (docsBusy) return;
+    const folder = $("docsFolderInput").value.trim();
+    if (!folder) {
+      $("docsFoot").textContent = "Enter a folder path to index.";
+      return;
+    }
+    docsBusy = true;
+    const btn = $("docsIndexBtn");
+    btn.disabled = true;
+    btn.textContent = "Indexing…";
+    try {
+      const data = await apiPost("/api/documents/index", { folder: folder });
+      const stats = data.stats || {};
+      renderIndexPanel({
+        index: data.index || {
+          folder: data.folder_label,
+          root: "",
+          indexed: data.indexed || [],
+          skipped: data.skipped || [],
+          files: (data.indexed || []).length,
+          chunks: stats.chunks,
+          chars: stats.chars,
+          skipped_count: (data.skipped || []).length,
+          indexed_at: data.indexed_at,
+          indexed_at_label: data.indexed_at_label,
+        },
+      });
+      try {
+        docsStatus = await api("/api/documents?" + runtimeParams().toString());
+        if (docsStatus.mode) appMode = docsStatus.mode;
+        updateRuntimeChip(docsStatus);
+        renderDocsNote(docsStatus);
+      } catch (_refreshErr) {
+        // the fresh index panel above is already shown; status refresh is best-effort
+      }
+    } catch (error) {
+      const payload = error.payload || {};
+      const message = payload.error || payload.refusal || error.message || "could not index the folder";
+      const box = $("docsIndexResult");
+      clear(box);
+      const note = el("div", "note-box bad-note");
+      note.appendChild(el("b", null, "Folder refused —"));
+      note.appendChild(document.createTextNode(" " + message));
+      box.appendChild(note);
+      $("docsFoot").textContent = "Index not changed — " + message;
+    } finally {
+      docsBusy = false;
+      btn.disabled = false;
+      btn.textContent = "Index folder";
+      updateDocsAskState();
+    }
+  }
+
+  function renderCitations(parent, citations, citedMarkers, fields) {
+    clear(parent);
+    const rate = fields ? chatMetaText(fields) : "";
+    if (rate) parent.appendChild(el("div", "small dim", "Timing — " + rate));
+    const list = citations || [];
+    if (!list.length) {
+      parent.appendChild(el("div", "small dim", "No indexed chunk matched this question — nothing was sent as a citation."));
+      return;
+    }
+    parent.appendChild(el("div", "docs-section-title", "Citations — chunks sent with the question"));
+    const wrap = el("div", "cite-list");
+    for (const cite of list) {
+      const item = el("div", "cite-item");
+      const head = el("div", "cite-head");
+      head.appendChild(el("span", "marker", "[" + cite.marker + "]"));
+      head.appendChild(el("b", null, cite.file));
+      head.appendChild(el("span", "small dim",
+        "lines " + fmtMaybe(cite.start_line) + "–" + fmtMaybe(cite.end_line) + " · chunk " + fmtMaybe(cite.chunk)
+      ));
+      head.appendChild(el("span", "score", "score " + fmtMaybe(cite.score)));
+      const used = (citedMarkers || []).includes(cite.marker);
+      head.appendChild(pill(used ? "cited in answer" : "sent, not cited", used ? "ok" : ""));
+      item.appendChild(head);
+      item.appendChild(el("div", "cite-snippet", cite.snippet || ""));
+      wrap.appendChild(item);
+    }
+    parent.appendChild(wrap);
+  }
+
+  async function askDocuments() {
+    if (docsBusy) return;
+    const question = $("docsQuestion").value.trim();
+    if (!question) {
+      $("docsAskHint").textContent = "Type a question about the indexed files first.";
+      return;
+    }
+    if (!docsStatus || !docsStatus.ask_allowed) return;
+    docsBusy = true;
+    const btn = $("docsAsk");
+    btn.disabled = true;
+    btn.textContent = "Asking…";
+    const answerBox = $("docsAnswer");
+    const citesBox = $("docsCitations");
+    clear(answerBox);
+    clear(citesBox);
+    answerBox.textContent = "Waiting for the runtime…";
+    $("docsAskHint").textContent = "Sending the matching chunks and the question to the loopback runtime…";
+    let answerText = "";
+    let metaInfo = null;
+    try {
+      const result = await apiStream("/api/documents/ask", {
+        model: state.model,
+        need: state.need,
+        context: state.context,
+        file: state.file,
+        question: question,
+      }, (event) => {
+        if (event.type === "meta") {
+          metaInfo = event;
+          answerBox.textContent = "";
+        } else if (event.type === "delta" && typeof event.text === "string") {
+          answerText += event.text;
+          answerBox.textContent = answerText;
+        } else if (event.type === "error") {
+          metaInfo = Object.assign({}, metaInfo || {}, { streamError: event.error || "runtime error" });
+        } else if (event.type === "done") {
+          metaInfo = Object.assign({}, metaInfo || {}, { done: event });
+        }
+      });
+      if (!result.ok) {
+        const payload = result.payload || {};
+        const message = payload.error || payload.refusal || result.error || (metaInfo && metaInfo.streamError) || ("server answered " + result.status);
+        clear(answerBox);
+        const box = el("div", "note-box bad-note");
+        box.appendChild(el("b", null, "No answer —"));
+        box.appendChild(document.createTextNode(" " + message + " (no retry was made)."));
+        answerBox.appendChild(box);
+        clear(citesBox);
+        $("docsAskHint").textContent = "Failed — " + message + " (no retry was made).";
+      } else {
+        clear(answerBox);
+        answerBox.textContent = answerText || "(empty answer)";
+        const cites = (metaInfo && metaInfo.citations) || [];
+        const done = (metaInfo && metaInfo.done) || {};
+        const markers = cites
+          .filter((cite) => answerText.indexOf("[" + cite.marker + "]") >= 0)
+          .map((cite) => cite.marker);
+        renderCitations(citesBox, cites, markers, done);
+        const noMatches = Boolean(metaInfo && metaInfo.no_matches);
+        const citeNote = noMatches
+          ? "No indexed chunk matched this question."
+          : cites.length + " chunk" + (cites.length === 1 ? "" : "s") + " sent from " +
+            (metaInfo && metaInfo.index_folder ? metaInfo.index_folder : "the index") +
+            " (" + fmtMaybe(metaInfo && metaInfo.index_chunks) + " chunks indexed) · " +
+            markers.length + " cited in the answer";
+        $("docsAskHint").textContent = "Answered in " + fmtMaybe(done.total_ms) + " ms · " + citeNote + " · no retry was made.";
+      }
+    } catch (error) {
+      clear(answerBox);
+      const box = el("div", "note-box bad-note");
+      box.appendChild(el("b", null, "No answer —"));
+      box.appendChild(document.createTextNode(" " + error.message + " (no retry was made)."));
+      answerBox.appendChild(box);
+      clear(citesBox);
+      $("docsAskHint").textContent = "Failed — " + error.message + " (no retry was made).";
+    } finally {
+      docsBusy = false;
+      btn.textContent = "Ask";
+      updateDocsAskState();
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // 10 — Local runtime: Speed measurement
+  // ------------------------------------------------------------------ //
+
+  function renderBenchRuns(result) {
+    const box = $("benchResults");
+    clear(box);
+    if (!result || !result.measured) {
+      box.appendChild(el("div", "empty-state",
+        "No benchmark run yet for this model. Choose Run benchmark to send a fixed prompt three times to the configured loopback runtime and record the real timings."
+      ));
+      return;
+    }
+    box.appendChild(el("div", "docs-section-title", "Prompt sent to every run"));
+    const promptBox = el("div", "cite-snippet", result.prompt || "");
+    box.appendChild(promptBox);
+    box.appendChild(el("div", "docs-section-title", "Runs (" + (result.runs || []).length + ")"));
+    const table = el("table", "bench-table");
+    const thead = el("thead");
+    const hr = el("tr");
+    for (const label of ["Run", "TTFT ms", "Total ms", "Prompt tok", "Completion tok", "Decode t/s", "Overall t/s", "Chars"]) {
+      hr.appendChild(el("th", null, label));
+    }
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    const tbody = el("tbody");
+    for (const run of result.runs || []) {
+      const row = el("tr");
+      row.appendChild(el("td", null, fmtMaybe(run.run)));
+      row.appendChild(el("td", null, fmtMaybe(run.ttft_ms)));
+      row.appendChild(el("td", null, fmtMaybe(run.total_ms)));
+      row.appendChild(el("td", null, fmtMaybe(run.prompt_tokens)));
+      row.appendChild(el("td", null, fmtMaybe(run.completion_tokens)));
+      row.appendChild(el("td", null, run.decode_tps !== null && run.decode_tps !== undefined ? fmtNum(run.decode_tps) : "—"));
+      row.appendChild(el("td", null, run.overall_tps !== null && run.overall_tps !== undefined ? fmtNum(run.overall_tps) : "—"));
+      row.appendChild(el("td", null, fmtMaybe(run.characters)));
+      tbody.appendChild(row);
+    }
+    table.appendChild(tbody);
+    box.appendChild(table);
+    if (result.note) {
+      const note = el("div", "note-box");
+      note.textContent = result.note;
+      box.appendChild(note);
+    }
+  }
+
+  function renderBenchSummary(data) {
+    const side = $("benchSummary");
+    clear(side);
+    side.appendChild(el("h3", null, "Measured result"));
+    const result = data.result;
+    if (!result || !result.measured) {
+      side.appendChild(el("p", "note", data.label || "Not measured — no benchmark has been run for this model."));
+      side.appendChild(el("p", "note",
+        "A speed figure appears here only after a benchmark has actually run against the configured loopback runtime."
+      ));
+      return;
+    }
+    const summary = result.summary || {};
+    const kv = el("div", "kv tight");
+    kvRows(kv, [
+      ["Result", [result.label || "Measured on this machine"]],
+      ["Measured at", [result.measured_at_label || "—"]],
+      ["Decode t/s (median)", [summary.decode_tps_median !== null && summary.decode_tps_median !== undefined ? fmtNum(summary.decode_tps_median) + " t/s" : "not reported"]],
+      ["Overall t/s (median)", [summary.overall_tps_median !== null && summary.overall_tps_median !== undefined ? fmtNum(summary.overall_tps_median) + " t/s" : "not reported"]],
+      ["TTFT ms (median)", [fmtMaybe(summary.ttft_ms_median)]],
+      ["Total ms (median)", [fmtMaybe(summary.total_ms_median)]],
+      ["Completion tokens (median)", [fmtMaybe(summary.completion_tokens_median)]],
+      ["Runs", [fmtMaybe(summary.runs)]],
+      ["Token source", [summary.token_source || "—"]],
+      ["Model", [
+        ((result.model && result.model.model_name) || "—") + " · SHA-256 ",
+        el("span", "mono", (result.model && result.model.sha256) || "—"),
+      ]],
+      ["Runtime", [
+        ((result.runtime && result.runtime.host_label) || "—") + " · model " +
+        ((result.runtime && result.runtime.runtime_model) || "—"),
+      ]],
+    ]);
+    side.appendChild(kv);
+    const note = el("div", "note-box");
+    note.textContent = "Measured timings only — nothing is estimated. Saved to console/data/benchmark.json for this model.";
+    side.appendChild(note);
+  }
+
+  async function showBenchmark() {
+    const data = await api("/api/benchmark?" + runtimeParams().toString());
+    benchStatus = data;
+    if (data.mode) appMode = data.mode;
+    updateRuntimeChip(data);
+    setBanner("benchmark", data,
+      "timings are measured with a monotonic clock around real requests to the loopback runtime; token counts come from the runtime's usage report.");
+    renderRuntimeNote($("benchRuntimeNote"), data, data.allowed);
+    $("benchRun").disabled = !data.allowed || benchBusy;
+    $("benchStatus").textContent = data.allowed
+      ? "Ready — fixed prompt, 3 runs, at most 64 tokens each, against " + (data.host_label || "127.0.0.1") +
+        " (" + (data.runtime_model || "—") + ")."
+      : (data.refusal || data.runtime_notice || "Not ready.");
+    renderBenchRuns(data.result);
+    renderBenchSummary(data);
+    if (!data.result) $("benchFoot").textContent = "Not measured — no benchmark has been run for this model.";
+    else $("benchFoot").textContent = (data.label || "Measured on this machine") +
+      (data.result.measured_at_label ? " · " + data.result.measured_at_label : "");
+    updateChrome(currentRoute);
+  }
+
+  async function runBenchmark() {
+    if (benchBusy) return;
+    if (!benchStatus || !benchStatus.allowed) return;
+    benchBusy = true;
+    const btn = $("benchRun");
+    btn.disabled = true;
+    btn.textContent = "Running 3 runs…";
+    $("benchStatus").textContent = "Running 3 real requests against the loopback runtime — failures are reported, not retried.";
+    try {
+      const data = await apiPost("/api/benchmark", {
+        model: state.model,
+        need: state.need,
+        context: state.context,
+        file: state.file,
+      });
+      benchStatus = Object.assign({}, benchStatus || {}, {
+        measured: true,
+        result: data,
+        label: data.label,
+        allowed: true,
+        refusal: null,
+      });
+      renderBenchRuns(data);
+      renderBenchSummary(benchStatus);
+      $("benchFoot").textContent = (data.label || "Measured on this machine") +
+        (data.measured_at_label ? " · " + data.measured_at_label : "");
+      $("benchStatus").textContent = "Benchmark complete — " + (data.label || "measured");
+      try {
+        const fresh = await api("/api/benchmark?" + runtimeParams().toString());
+        benchStatus = fresh;
+        updateRuntimeChip(fresh);
+      } catch (_refreshErr) {
+        // the measured result above is already shown; status refresh is best-effort
+      }
+    } catch (error) {
+      const payload = error.payload || {};
+      const message = payload.error || payload.refusal || error.message || "the benchmark failed";
+      $("benchStatus").textContent = "No measurement recorded — " + message + " (no retry was made).";
+      if (!benchStatus || !benchStatus.result) {
+        $("benchFoot").textContent = "Not measured — the benchmark did not complete.";
+      }
+    } finally {
+      benchBusy = false;
+      btn.textContent = "Run benchmark — 3 runs";
+      btn.disabled = !(benchStatus && benchStatus.allowed);
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // 11 — Local runtime: Acceptance test
+  // ------------------------------------------------------------------ //
+
+  function renderAcceptSide(data) {
+    const side = $("acceptSide");
+    clear(side);
+    side.appendChild(el("h3", null, "Before the test"));
+    const list = el("ul", "readiness");
+    const addTick = (ok, title, detail) => {
+      const li = el("li");
+      li.appendChild(el("span", "tick" + (ok ? "" : " bad"), ok ? "✓" : "✕"));
+      const body = el("span");
+      body.appendChild(el("b", null, title));
+      body.appendChild(el("span", null, detail));
+      li.appendChild(body);
+      list.appendChild(li);
+    };
+    addTick(Boolean(data.configured), "Runtime configured",
+      data.configured
+        ? "Loopback at " + (data.host_label || "127.0.0.1") + " · model " + (data.runtime_model || "—")
+        : (data.runtime_notice || "No runtime configured.")
+    );
+    const record = data.record;
+    addTick(Boolean(data.model_verified), "Model file verified",
+      record
+        ? record.model_name + " · " + record.quant + " · SHA-256 " + record.sha256 + " · verified " + record.verified_at_label
+        : (data.model_refusal || "No verified model file — verify it in Install & wire.")
+    );
+    const index = data.index || {};
+    addTick(Boolean(index.ready), "Document index ready",
+      index.ready
+        ? index.files + " files · " + index.chunks + " chunks from " + (index.folder || "the index")
+        : "No folder indexed yet — index one in Document search."
+    );
+    side.appendChild(list);
+    const note = el("div", "note-box");
+    note.appendChild(el("b", null, "The console does not judge the answers."));
+    note.appendChild(document.createTextNode(
+      " Each question is asked once; answers, cited chunks and timings are recorded as they occurred. " +
+      "The reviewer decision is recorded as \"not recorded\" and the deployment record stays UNSIGNED."
+    ));
+    side.appendChild(note);
+    if (data.result) {
+      const head = el("h3", null, "Last recorded run");
+      head.style.marginTop = "14px";
+      side.appendChild(head);
+      const r = data.result;
+      const kv = el("div", "kv tight");
+      kvRows(kv, [
+        ["Status", [r.status_label || r.status || "—"]],
+        ["Run at", [r.run_at_label || "—"]],
+        ["Index", [
+          r.index ? r.index.files + " files · " + r.index.chunks + " chunks from " + (r.index.folder || "—") : "—",
+        ]],
+        ["Runtime", [
+          ((r.runtime && r.runtime.host_label) || "—") + " · model " + ((r.runtime && r.runtime.runtime_model) || "—"),
+        ]],
+        ["Reviewer decision", ["not recorded — the console does not judge correctness"]],
+      ]);
+      side.appendChild(kv);
+      const foot = el("div", "note-box");
+      foot.textContent = "Saved to console/data/acceptance.json and written into the deployment record. The record remains UNSIGNED.";
+      side.appendChild(foot);
+    }
+  }
+
+  function renderAcceptResult(result) {
+    const box = $("acceptResults");
+    clear(box);
+    if (!result || !result.questions || !result.questions.length) {
+      box.appendChild(el("div", "empty-state",
+        "No acceptance test has been run for this model. Enter three questions above and choose Run acceptance test."
+      ));
+      return;
+    }
+    box.appendChild(el("div", "docs-section-title",
+      (result.status_label || "—") + (result.run_at_label ? " · " + result.run_at_label : "")
+    ));
+    for (const q of result.questions) {
+      const block = el("div", "accept-block" + (q.error ? " bad" : ""));
+      const top = el("div", "bench-top");
+      top.appendChild(el("span", "a-q", "Question " + fmtMaybe(q.n)));
+      top.appendChild(pill(
+        q.error ? "✕ FAILED" : "✓ " + (q.seconds !== null && q.seconds !== undefined ? q.seconds + " s" : "answered"),
+        q.error ? "bad" : "ok"
+      ));
+      block.appendChild(top);
+      block.appendChild(el("div", "a-q", q.question || ""));
+      if (q.error) {
+        block.appendChild(el("div", "a-error", "Recorded error: " + q.error + " — not retried."));
+      } else {
+        block.appendChild(el("div", "a-text", q.answer || "(empty answer)"));
+        const cites = q.citations || [];
+        const markers = q.cited_markers || [];
+        if (cites.length) {
+          for (const cite of cites) {
+            const used = markers.includes(cite.marker);
+            block.appendChild(el("div", "a-meta",
+              "[" + cite.marker + "] " + cite.file + " · lines " + fmtMaybe(cite.start_line) + "–" + fmtMaybe(cite.end_line) +
+              " · " + (used ? "cited in answer" : "sent, not cited")
+            ));
+          }
+        } else {
+          block.appendChild(el("div", "a-meta", "No indexed chunk matched this question — the prompt said so."));
+        }
+        block.appendChild(el("div", "a-meta",
+          "TTFT " + fmtMaybe(q.ttft_ms) + " ms · total " + fmtMaybe(q.total_ms) + " ms" +
+          (q.completion_tokens !== null && q.completion_tokens !== undefined ? " · " + q.completion_tokens + " tokens" : "") +
+          (q.decode_tps !== null && q.decode_tps !== undefined ? " · decode " + fmtNum(q.decode_tps) + " t/s" : "") +
+          " · answered " + fmtMaybe(q.answered_at_label) +
+          " · reviewer decision: " + (q.reviewer_decision === "not_recorded" ? "not recorded" : fmtMaybe(q.reviewer_decision))
+        ));
+      }
+      box.appendChild(block);
+    }
+    if (result.note) {
+      const note = el("div", "note-box");
+      note.textContent = result.note;
+      box.appendChild(note);
+    }
+  }
+
+  async function showAcceptance() {
+    const data = await api("/api/acceptance?" + runtimeParams().toString());
+    acceptStatus = data;
+    if (data.mode) appMode = data.mode;
+    updateRuntimeChip(data);
+    setBanner("acceptance", data,
+      "three questions answered by the configured loopback runtime from the indexed chunks; results are saved to console/data/acceptance.json and written into the deployment record, which stays UNSIGNED.");
+    const note = $("acceptRuntimeNote");
+    if (!data.configured || data.mode === "fixture") {
+      note.hidden = false;
+      clear(note);
+      note.appendChild(el("b", null, data.configured ? "Not available —" : "Runtime —"));
+      note.appendChild(document.createTextNode(" " + (
+        data.runtime_notice || "No runtime configured — create console/data/runtime.json with a loopback base_url and a model id."
+      )));
+      if (data.mode === "fixture" && data.error) note.appendChild(document.createTextNode(" " + data.error));
+    } else if (!data.ready) {
+      note.hidden = false;
+      clear(note);
+      note.appendChild(el("b", null, "Not ready —"));
+      note.appendChild(document.createTextNode(" " + (data.not_ready_reason || "the runtime, model or index is not ready.")));
+    } else {
+      note.hidden = true;
+      clear(note);
+    }
+    $("acceptRun").disabled = !data.ready || acceptBusy;
+    $("acceptStatusText").textContent = data.ready
+      ? "Ready — model verified, index ready, 3 questions."
+      : "Not ready — " + (data.not_ready_reason || "waiting for the runtime, model and index.");
+    const inputs = [$("acceptQ1"), $("acceptQ2"), $("acceptQ3")];
+    const saved = data.result && Array.isArray(data.result.questions) ? data.result.questions : [];
+    inputs.forEach((input, index) => {
+      if (document.activeElement !== input && input.value === "" && saved[index] && saved[index].question) {
+        input.value = saved[index].question;
+      }
+    });
+    renderAcceptResult(data.result);
+    renderAcceptSide(data);
+    $("acceptFoot").textContent = data.result
+      ? (data.result.status_label || "RECORDED") +
+        (data.result.run_at_label ? " — run at " + data.result.run_at_label : "") +
+        " · written into the deployment record (UNSIGNED)"
+      : "NOT RUN — no acceptance test has been run for this model.";
+    updateChrome(currentRoute);
+  }
+
+  async function runAcceptance() {
+    if (acceptBusy) return;
+    const questions = [$("acceptQ1").value.trim(), $("acceptQ2").value.trim(), $("acceptQ3").value.trim()];
+    if (questions.some((q) => !q)) {
+      $("acceptStatusText").textContent = "Enter all three questions before running the test.";
+      return;
+    }
+    if (!acceptStatus || !acceptStatus.ready) return;
+    acceptBusy = true;
+    const btn = $("acceptRun");
+    btn.disabled = true;
+    btn.textContent = "Running 3 questions…";
+    $("acceptStatusText").textContent = "Running — each question is asked once; failures are recorded, not retried.";
+    try {
+      const data = await apiPost("/api/acceptance", {
+        model: state.model,
+        need: state.need,
+        context: state.context,
+        file: state.file,
+        questions: questions,
+      });
+      acceptStatus = Object.assign({}, acceptStatus || {}, { result: data });
+      renderAcceptResult(data);
+      renderAcceptSide(acceptStatus);
+      const failed = (data.questions || []).filter((q) => q.error).length;
+      $("acceptStatusText").textContent = data.ok
+        ? "Recorded — three answers with citations and timings."
+        : "Recorded incomplete — " + failed + " question(s) failed; no retry was made.";
+      $("acceptFoot").textContent = (data.status_label || "RECORDED") +
+        (data.run_at_label ? " — run at " + data.run_at_label : "") +
+        " · written into the deployment record (UNSIGNED)";
+      try {
+        const fresh = await api("/api/acceptance?" + runtimeParams().toString());
+        acceptStatus = fresh;
+        updateRuntimeChip(fresh);
+      } catch (_refreshErr) {
+        // the recorded result above is already shown; status refresh is best-effort
+      }
+    } catch (error) {
+      const payload = error.payload || {};
+      const message = payload.error || payload.refusal || error.message || "the acceptance test failed";
+      $("acceptStatusText").textContent = "Not recorded — " + message + " (no retry was made).";
+    } finally {
+      acceptBusy = false;
+      btn.textContent = "Run acceptance test";
+      btn.disabled = !(acceptStatus && acceptStatus.ready);
+    }
   }
 
   // ------------------------------------------------------------------ //
@@ -1426,6 +2473,10 @@
       else if (route === "install") await showInstall();
       else if (route === "deployment") await showDeployment();
       else if (route === "home") await showHome();
+      else if (route === "chat") await showChat();
+      else if (route === "documents") await showDocuments();
+      else if (route === "benchmark") await showBenchmark();
+      else if (route === "acceptance") await showAcceptance();
       updateChrome(route);
     } catch (error) {
       const target = {
@@ -1435,6 +2486,10 @@
         install: "installLog",
         deployment: "deploymentDoc",
         home: "homeFeed",
+        chat: "chatLog",
+        documents: "docsIndexResult",
+        benchmark: "benchResults",
+        acceptance: "acceptResults",
       }[route];
       if (target) showScreenError(target, error);
     }
@@ -1500,6 +2555,50 @@
     $("exportPdf").addEventListener("click", () => { window.print(); });
     $("openConsole").addEventListener("click", () => { location.hash = "#/home"; });
 
+    $("homeChat").addEventListener("click", () => { location.hash = "#/chat"; });
+
+    $("chatSend").addEventListener("click", () => { sendChat().catch((error) => {
+      chatMessages.push({ role: "error", text: "Could not get an answer — " + error.message });
+      renderChatLog();
+    }); });
+    $("chatInput").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        $("chatSend").click();
+      }
+    });
+    $("chatClear").addEventListener("click", clearChat);
+
+    $("docsIndexBtn").addEventListener("click", () => {
+      indexDocuments().catch((error) => showScreenError("docsIndexResult", error));
+    });
+    $("docsFolderInput").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        $("docsIndexBtn").click();
+      }
+    });
+    $("docsAsk").addEventListener("click", () => {
+      askDocuments().catch((error) => showScreenError("docsAnswer", error));
+    });
+    $("docsQuestion").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        $("docsAsk").click();
+      }
+    });
+    $("docsOpenChat").addEventListener("click", () => { location.hash = "#/chat"; });
+
+    $("benchRun").addEventListener("click", () => {
+      runBenchmark().catch((error) => showScreenError("benchResults", error));
+    });
+    $("benchOpenDeploy").addEventListener("click", () => { location.hash = "#/deployment"; });
+
+    $("acceptRun").addEventListener("click", () => {
+      runAcceptance().catch((error) => showScreenError("acceptResults", error));
+    });
+    $("acceptOpenDeploy").addEventListener("click", () => { location.hash = "#/deployment"; });
+
     window.addEventListener("hashchange", handleRoute);
   }
 
@@ -1511,6 +2610,14 @@
     } catch (_error) {
       needsData = null;
       appMode = "unknown";
+    }
+    try {
+      runtimeData = await api("/api/runtime");
+      if (runtimeData.mode) appMode = runtimeData.mode;
+      updateRuntimeChip(runtimeData);
+    } catch (_error) {
+      runtimeData = null;
+      updateRuntimeChip(null);
     }
     await loadMachine();
     if (!location.hash) location.hash = "#/check";

@@ -27,13 +27,15 @@ import json
 import os
 from pathlib import Path
 
-from . import catalog, product, sample_data
+from . import catalog, product, runtime, sample_data
 from .assess import assess
 
 DATA_DIR_ENV = "TICO_CONSOLE_DATA_DIR"
 CATALOGUE_FILE = "catalogue.json"
 PINS_FILE = "pins.json"
 FEED_FILE = "feed.json"
+BENCHMARK_FILE = "benchmark.json"
+ACCEPTANCE_FILE = "acceptance.json"
 
 LOCAL_NOTICE = (
     "LOCAL DATA — computed from the actual file on disk and the git-ignored "
@@ -721,15 +723,20 @@ def install_payload(data_dir: str, model_id: str | None, need: str | None,
         "steps": steps,
         "test_questions": [],
         "acceptance_note": (
-            "No acceptance test is run: v0.3 verifies the model file on disk. "
-            "Chat, folder indexing and speed measurement are not wired."
+            "No acceptance test is run from this screen. Chat, document search, "
+            "speed measurement and the three-question acceptance test live under "
+            "Local runtime and write their results into the deployment record."
         ),
     }
 
 
 def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
                        machine: dict | None, context_tokens=None,
-                       file_arg: str | None = None) -> dict | None:
+                       file_arg: str | None = None,
+                       runtime_state: dict | None = None,
+                       benchmarks: dict | None = None,
+                       acceptances: dict | None = None,
+                       index: dict | None = None) -> dict | None:
     if model_id is None:
         return None
     models, _error = load_catalogue(data_dir)
@@ -772,6 +779,129 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
     vram_total = summary["vram_gb"]
     size_gb = ver["size_gb"] if ver["size_gb"] is not None else model["size_gb"]
 
+    if runtime_state and runtime_state.get("configured"):
+        runtime_text = (
+            f"Runtime configured on loopback at {runtime_state.get('host_label') or '127.0.0.1'} "
+            f"· model {runtime_state.get('runtime_model') or '—'} (not queried to build this record)"
+        )
+    elif runtime_state:
+        runtime_text = runtime_state.get("runtime_notice") or (
+            "No runtime configured — the console verified the file; no runtime is configured."
+        )
+    else:
+        runtime_text = (
+            "No runtime configured — the console verified the file; no runtime is configured."
+        )
+
+    benchmark = (benchmarks or {}).get(model["id"]) if isinstance(benchmarks, dict) else None
+    if isinstance(benchmark, dict) and benchmark.get("measured"):
+        bench_summary = benchmark.get("summary") or {}
+        measured = {
+            "prompt_tps": None,
+            "decode_tps": bench_summary.get("decode_tps_median"),
+            "overall_tps": bench_summary.get("overall_tps_median"),
+            "ttft_ms": bench_summary.get("ttft_ms_median"),
+            "vram_used_gb": None,
+            "vram_total_gb": vram_total,
+            "warm_start_s": None,
+            "cold_start_s": None,
+            "runs": len(benchmark.get("runs") or []),
+            "measured_at_label": benchmark.get("measured_at_label"),
+            "label": benchmark.get("label") or "Measured on this machine",
+            "measured": True,
+            "sample": False,
+        }
+    else:
+        measured = {
+            "prompt_tps": None,
+            "decode_tps": None,
+            "overall_tps": None,
+            "ttft_ms": None,
+            "vram_used_gb": None,
+            "vram_total_gb": vram_total,
+            "warm_start_s": None,
+            "cold_start_s": None,
+            "runs": 0,
+            "measured_at_label": None,
+            "label": "Not measured — run Speed measurement under Local runtime to record real timings",
+            "measured": False,
+            "sample": False,
+        }
+
+    index_chunks = len(index.get("chunks") or []) if isinstance(index, dict) else 0
+    if index_chunks:
+        index_files = len(index.get("indexed") or [])
+        data_section = {
+            "label": (
+                f"Indexed {index_files} files · {index_chunks} chunks from "
+                f"{index.get('folder_label') or index.get('folder')} (local, read-only)"
+            ),
+            "indexed": True,
+            "files": index_files,
+            "chunks": index_chunks,
+            "folder": index.get("folder_label") or index.get("folder"),
+            "sample": False,
+        }
+    else:
+        data_section = {
+            "label": "Not indexed — no folder has been indexed in Document search",
+            "indexed": False,
+            "files": 0,
+            "chunks": 0,
+            "folder": None,
+            "sample": False,
+        }
+
+    acceptance_result = (
+        (acceptances or {}).get(model["id"]) if isinstance(acceptances, dict) else None
+    )
+    if (isinstance(acceptance_result, dict)
+            and isinstance(acceptance_result.get("questions"), list)
+            and acceptance_result["questions"]):
+        acceptance_questions = []
+        for raw_question in acceptance_result["questions"]:
+            if not isinstance(raw_question, dict):
+                continue
+            total_ms = raw_question.get("total_ms")
+            acceptance_questions.append({
+                "n": raw_question.get("n"),
+                "question": raw_question.get("question"),
+                "answer": raw_question.get("answer") or "",
+                "citations": raw_question.get("citations") or [],
+                "citations_ok": bool(raw_question.get("citations_ok")),
+                "cited_markers": raw_question.get("cited_markers") or [],
+                "ttft_ms": raw_question.get("ttft_ms"),
+                "total_ms": total_ms,
+                "completion_tokens": raw_question.get("completion_tokens"),
+                "decode_tps": raw_question.get("decode_tps"),
+                "seconds": round(total_ms / 1000.0, 2) if isinstance(total_ms, (int, float)) else None,
+                "reviewer_decision": raw_question.get("reviewer_decision") or "not_recorded",
+                "error": raw_question.get("error"),
+                "answered_at_label": raw_question.get("answered_at_label"),
+            })
+        status = acceptance_result.get("status") or "recorded"
+        acceptance = {
+            "status": status,
+            "label": acceptance_result.get("status_label") or ("RECORDED" if status == "recorded" else "INCOMPLETE"),
+            "run_at_label": acceptance_result.get("run_at_label"),
+            "questions": acceptance_questions,
+            "note": acceptance_result.get("note") or "",
+            "sample": False,
+        }
+    else:
+        acceptance = {
+            "status": "not_run",
+            "label": "NOT RUN",
+            "run_at_label": None,
+            "questions": [],
+            "note": (
+                "No acceptance test was run: enter three questions in the Acceptance "
+                "test screen (Local runtime) and run it; the result is written into "
+                "this record."
+            ),
+            "sample": False,
+        }
+
     return {
         **_local_fields("deployment record built from verified state"),
         "blocked": False,
@@ -781,8 +911,9 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
             "signed": False,
             "note": (
                 "This record is unsigned. No signing key or certificate exists in "
-                "v0.3: it is a local report built from the verified file hash, the "
-                "verification time and this machine's probe."
+                "this build: it is a local report built from the verified file hash, "
+                "the verification time, this machine's probe and any runtime results "
+                "recorded locally."
             ),
         },
         "record_id": record_id,
@@ -813,38 +944,16 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
         "need": need_id,
         "context_tokens": context,
         "fit": fit,
-        "runtime": "Not wired — the console verified the file; no runtime was started or configured.",
-        "measured": {
-            "prompt_tps": None,
-            "decode_tps": None,
-            "vram_used_gb": None,
-            "vram_total_gb": vram_total,
-            "warm_start_s": None,
-            "cold_start_s": None,
-            "label": "Not measured — no runtime measurement is wired in v0.3",
-            "measured": False,
-            "sample": False,
-        },
+        "runtime": runtime_text,
+        "measured": measured,
         "startup": "Not measured",
-        "data": {
-            "label": "Not read — this build does not index folders",
-            "sample": False,
-        },
+        "data": data_section,
         "checks_label": (
             f"{ver['checks_passed']} of {ver['checks_total']} checks passed · "
             f"verified {ver['checked_at_label']}"
         ),
         "rollback": "Not created — nothing on this machine was changed",
-        "acceptance": {
-            "status": "not_run",
-            "label": "NOT RUN",
-            "questions": [],
-            "note": (
-                "No acceptance test was run: v0.3 verifies the model file and records "
-                "the result; it has no runtime to answer questions."
-            ),
-            "sample": False,
-        },
+        "acceptance": acceptance,
         "plan": copy.deepcopy(LOCAL_PLAN),
         "renewal_items": [],
         "stop_note": (
@@ -868,6 +977,12 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
     need_id = catalog.normalise_need(need)
     context = catalog.clamp_context(context_tokens)
     summary = catalog.machine_summary(machine)
+    cfg = runtime.load_runtime_config(data_dir)
+    runtime_note = (
+        f"runtime configured at {cfg['host_label']} · model {cfg['model']}"
+        if cfg["configured"]
+        else (cfg["notice"] or "No runtime configured.")
+    )
 
     model = None
     if model_id is not None:
@@ -893,7 +1008,7 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
                 "verified on disk — SHA-256 matches the pin" if (ver and ver["verified"])
                 else (ver["status_label"] if ver else "no local model")
             ),
-            "loaded": "not tracked — no runtime is wired",
+            "loaded": runtime_note,
             "sample": False,
         }
         licence_value = model["licence"]
@@ -907,7 +1022,7 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
             "quant": None,
             "sha256": None,
             "state": "no local model",
-            "loaded": "not tracked — no runtime is wired",
+            "loaded": runtime_note,
             "sample": False,
         }
         licence_value = "—"
@@ -923,7 +1038,7 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
         {
             "label": "GPU memory",
             "value": f"{vram:g} GB total (this machine)" if vram else "No GPU detected",
-            "sub": "live usage not measured — no runtime is wired",
+            "sub": "live usage not measured by the console",
         },
         {
             "label": "Requests that left this machine",
@@ -977,6 +1092,33 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
         f"verified {ver['checked_at_label']}" if (ver and ver["verified"])
         else (ver["status_label"] if ver else "no model to check")
     )
+    benchmark = None
+    if model is not None:
+        try:
+            with open(os.path.join(data_dir, BENCHMARK_FILE), encoding="utf-8") as handle:
+                bench_doc = json.load(handle)
+            raw_bench = (
+                (bench_doc.get("results") or {}).get(model["id"])
+                if isinstance(bench_doc, dict) else None
+            )
+            if isinstance(raw_bench, dict) and raw_bench.get("measured"):
+                benchmark = raw_bench
+        except (OSError, ValueError, UnicodeDecodeError):
+            benchmark = None
+    if benchmark:
+        spark_caption = (
+            (benchmark.get("label") or "Measured on this machine")
+            + (" · " + str(benchmark.get("measured_at_label") or "") if benchmark.get("measured_at_label") else "")
+        )
+        spark_today = (
+            f"{benchmark.get('summary', {}).get('decode_tps_median')} t/s"
+            if isinstance(benchmark.get("summary"), dict)
+            and benchmark["summary"].get("decode_tps_median") is not None
+            else None
+        )
+    else:
+        spark_caption = "No speed history — run Speed measurement under Local runtime"
+        spark_today = None
     return {
         **_local_fields(),
         "feed_configured": feed_configured,
@@ -992,15 +1134,22 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
             ),
             "last_check": last_check,
             "rollback": "not created (nothing on this machine was changed)",
-            "model_loaded": "not tracked — no runtime is wired",
+            "model_loaded": runtime_note,
+            "runtime_configured": cfg["configured"],
             "installed_label": (
                 f"verified {ver['checked_at_label']}" if (ver and ver["verified"])
                 else "not verified"
             ),
         },
+        "runtime": {
+            "configured": cfg["configured"],
+            "notice": cfg["notice"],
+            "host_label": cfg["host_label"],
+            "runtime_model": cfg["model"],
+        },
         "sparkline_points": None,
-        "sparkline_caption": "No speed history — no runtime measurement is wired in v0.3",
-        "sparkline_today": None,
+        "sparkline_caption": spark_caption,
+        "sparkline_today": spark_today,
         "next_feed": next_feed,
         "blocked_installed": 0,
         "verified_models": len(models or []),
@@ -1008,7 +1157,8 @@ def feed_payload(data_dir: str, model_id: str | None, machine: dict | None,
         "footer": (
             f"Next check: {next_feed or 'not scheduled'} · "
             f"{len(models or [])} local models · feed "
-            f"{'configured' if feed_configured else 'not configured'}"
+            f"{'configured' if feed_configured else 'not configured'} · runtime "
+            f"{'configured' if cfg['configured'] else 'not configured'}"
         ),
         "need": need_id,
         "context_tokens": context,

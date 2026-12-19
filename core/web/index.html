@@ -21,6 +21,11 @@
       <a class="step" data-route="deployment" href="#/deployment"><span class="n">6</span>Deployment record</a>
       <div class="label" style="margin-top:10px">After setup</div>
       <a class="step" data-route="home" href="#/home"><span class="n">⌂</span>Home &amp; feed</a>
+      <div class="label" style="margin-top:10px">Local runtime</div>
+      <a class="step" data-route="chat" href="#/chat"><span class="n">C</span>Chat</a>
+      <a class="step" data-route="documents" href="#/documents"><span class="n">D</span>Document search</a>
+      <a class="step" data-route="benchmark" href="#/benchmark"><span class="n">S</span>Speed measurement</a>
+      <a class="step" data-route="acceptance" href="#/acceptance"><span class="n">A</span>Acceptance test</a>
     </nav>
     <div class="sidefoot">
       <div class="mock" id="sideMode">v0.3 · reading data source…</div>
@@ -35,6 +40,7 @@
     <div class="t" id="topTitle">Step 1 of 6 — Machine check</div>
     <div class="topright">
       <span class="chip" id="sourceChip"><span class="dot"></span><span id="sourceChipText">reading data source…</span></span>
+      <span class="chip" id="runtimeChip"><span class="dot"></span><span id="runtimeChipText">reading runtime…</span></span>
       <span class="chip" id="gpuChip"><span class="dot"></span><span id="gpuChipText">reading this machine…</span></span>
       <span class="chip" id="hostChip">—</span>
     </div>
@@ -196,7 +202,7 @@
           <h3 id="questionsTitle">First test questions</h3>
           <div id="testQuestions"></div>
           <div class="note-box" id="acceptanceNote">
-            No acceptance test is run: v0.3 verifies the model file on disk. Chat, folder indexing and speed measurement are not wired.
+            No acceptance test is run from this screen — chat, document search, speed measurement and the acceptance test live under Local runtime.
           </div>
         </section>
       </div>
@@ -254,8 +260,139 @@
       <div class="foot">
         <span class="muted small" id="homeFoot"></span>
         <div class="btns">
-          <button class="btn ghost" id="homeUpdates" type="button" disabled title="Not wired in v0.3">Updates</button>
-          <button class="btn" id="homeChat" type="button" disabled title="Not wired in v0.3">Open chat</button>
+          <button class="btn ghost" id="homeUpdates" type="button" disabled title="Updates are not wired in this build">Updates</button>
+          <button class="btn" id="homeChat" type="button">Open chat</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 08 Local runtime — Chat ================= -->
+    <section class="screen" data-screen="chat" hidden>
+      <div class="head">
+        <h2>Chat</h2>
+        <p class="lead">Ask the verified model. Questions go only to the configured runtime on this machine — the console refuses any host that is not a loopback address.</p>
+      </div>
+      <div class="source-banner" id="bannerChat"></div>
+      <div class="note-box bad-note" id="chatRuntimeNote" hidden></div>
+      <div class="cols b grow">
+        <section class="card chat-card">
+          <div class="chat-log" id="chatLog"></div>
+          <div class="verify-row chat-compose">
+            <div class="verify-controls">
+              <input id="chatInput" type="text" class="text-input" placeholder="Ask a question…" autocomplete="off" spellcheck="false">
+              <button class="btn sm" id="chatSend" type="button">Send</button>
+            </div>
+            <div class="small dim" id="chatHint"></div>
+          </div>
+        </section>
+        <section class="card" id="chatSide"></section>
+      </div>
+      <div class="foot">
+        <span class="muted small" id="chatFoot">No runtime configured.</span>
+        <div class="btns">
+          <button class="btn ghost" id="chatClear" type="button">Clear conversation</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 09 Local runtime — Document search ================= -->
+    <section class="screen" data-screen="documents" hidden>
+      <div class="head">
+        <h2>Document search</h2>
+        <p class="lead">Point at a local folder of text files. The console chunks and indexes them locally, shows exactly what was indexed and skipped, and answers cite the chunks they came from.</p>
+      </div>
+      <div class="source-banner" id="bannerDocs"></div>
+      <div class="cols b grow">
+        <section class="card docs-card">
+          <h3>Folder to index</h3>
+          <div class="verify-row">
+            <div class="verify-controls">
+              <input id="docsFolderInput" type="text" class="text-input" placeholder="docs — relative to the data directory, or an absolute path" autocomplete="off" spellcheck="false">
+              <button class="btn sm" id="docsIndexBtn" type="button">Index folder</button>
+            </div>
+            <div class="small dim">Text formats only: .txt .md .markdown .rst .csv .tsv .json .log · binary and unknown formats are refused · the folder is read-only</div>
+          </div>
+          <div class="docs-scroll" id="docsIndexResult"></div>
+        </section>
+        <section class="card chat-card">
+          <h3>Ask the indexed documents</h3>
+          <div class="note-box bad-note" id="docsRuntimeNote" hidden></div>
+          <div class="verify-controls" style="margin-bottom:8px">
+            <input id="docsQuestion" type="text" class="text-input" placeholder="Ask a question about the indexed files…" autocomplete="off" spellcheck="false">
+            <button class="btn sm" id="docsAsk" type="button">Ask</button>
+          </div>
+          <div class="small dim" id="docsAskHint" style="margin-bottom:8px"></div>
+          <div class="docs-scroll">
+            <div class="docs-answer" id="docsAnswer"></div>
+            <div id="docsCitations"></div>
+          </div>
+        </section>
+      </div>
+      <div class="foot">
+        <span class="muted small" id="docsFoot">No folder indexed yet.</span>
+        <div class="btns">
+          <button class="btn ghost" id="docsOpenChat" type="button">Open chat</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 10 Local runtime — Speed measurement ================= -->
+    <section class="screen" data-screen="benchmark" hidden>
+      <div class="head">
+        <h2>Speed measurement</h2>
+        <p class="lead">Run a fixed benchmark against the configured runtime on this machine. A result is shown as measured only after a run actually happened.</p>
+      </div>
+      <div class="source-banner" id="bannerBench"></div>
+      <div class="note-box bad-note" id="benchRuntimeNote" hidden></div>
+      <div class="cols b grow">
+        <section class="card docs-card">
+          <div class="bench-top">
+            <h3 style="margin:0">Runs</h3>
+            <button class="btn sm" id="benchRun" type="button">Run benchmark — 3 runs</button>
+          </div>
+          <div class="small dim" id="benchStatus" style="margin:8px 0 10px"></div>
+          <div class="docs-scroll" id="benchResults"></div>
+        </section>
+        <section class="card" id="benchSummary"></section>
+      </div>
+      <div class="foot">
+        <span class="muted small" id="benchFoot">Not measured — no benchmark has been run for this model.</span>
+        <div class="btns">
+          <button class="btn ghost" id="benchOpenDeploy" type="button">Open deployment record</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 11 Local runtime — Acceptance test ================= -->
+    <section class="screen" data-screen="acceptance" hidden>
+      <div class="head">
+        <h2>Acceptance test</h2>
+        <p class="lead">The three-question test: each answer is generated by the configured local runtime from the indexed documents, with citations and timings, and written into the deployment record.</p>
+      </div>
+      <div class="source-banner" id="bannerAccept"></div>
+      <div class="cols b grow">
+        <section class="card docs-card">
+          <div class="note-box bad-note" id="acceptRuntimeNote" hidden></div>
+          <div class="accept-inputs">
+            <label class="small muted" for="acceptQ1">Question 1</label>
+            <input id="acceptQ1" class="text-input" type="text" autocomplete="off" spellcheck="false">
+            <label class="small muted" for="acceptQ2">Question 2</label>
+            <input id="acceptQ2" class="text-input" type="text" autocomplete="off" spellcheck="false">
+            <label class="small muted" for="acceptQ3">Question 3</label>
+            <input id="acceptQ3" class="text-input" type="text" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="verify-controls" style="margin:10px 0 6px">
+            <button class="btn sm" id="acceptRun" type="button">Run acceptance test</button>
+            <span class="small dim" id="acceptStatusText"></span>
+          </div>
+          <div class="docs-scroll" id="acceptResults"></div>
+        </section>
+        <section class="card" id="acceptSide"></section>
+      </div>
+      <div class="foot">
+        <span class="muted small" id="acceptFoot">NOT RUN — no acceptance test has been run for this model.</span>
+        <div class="btns">
+          <button class="btn ghost" id="acceptOpenDeploy" type="button">Open deployment record</button>
         </div>
       </div>
     </section>

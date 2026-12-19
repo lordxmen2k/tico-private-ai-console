@@ -2,29 +2,41 @@
 # SPDX-License-Identifier: Apache-2.0
 """tico_console.server — the local console server.
 
-Serves the seven console screens and their JSON API on 127.0.0.1 only.
-GET/HEAD only; static files come from ``web/`` with a path-traversal guard.
-No outbound network calls are made by the server itself. Every response carries
-a same-origin Content-Security-Policy so the browser UI cannot call out either.
+Serves the console screens and their JSON API on 127.0.0.1 only. Static files
+come from ``web/`` with a path-traversal guard. Every response carries a
+same-origin Content-Security-Policy so the browser UI cannot call out. The
+server itself makes no outbound calls: the only outbound socket it can open is
+to a loopback runtime configured in ``console/data/runtime.json`` (see
+``runtime.py``, which refuses any non-loopback host, proxy or redirect).
 
 Data source
 -----------
 When the data directory (default ``console/data``, never committed) contains a
 catalogue file, the console works in **local mode**: check records, install
-verification, the deployment record and the Home feed are computed from the
-actual local files. Otherwise it falls back to the labelled synthetic fixture
-in ``sample_data.py``. Every response says which source it used.
+verification, the deployment record, the Home feed and the local-runtime jobs
+are computed from actual local files. Otherwise it falls back to the labelled
+synthetic fixture in ``sample_data.py``. Every response says which source it used.
 
 Routes
 ------
-GET /api/health          service + version
-GET /api/machine         live read-only probe + readiness assessment (step 1)
-GET /api/needs           the three needs + context spec (step 2)
-GET /api/catalog         catalogue with fit for this machine (step 3)
-GET /api/check-record    check record for ?model=<id> [&file=<path>] (step 4)
-GET /api/install         install plan / file verification for ?model= [&file=] (step 5)
-GET /api/deployment      deployment record for ?model= [&file=] (step 6)
-GET /api/feed            Home feed + status (Home)
+GET  /api/health           service + version
+GET  /api/machine          live read-only probe + readiness assessment (step 1)
+GET  /api/needs            the three needs + context spec (step 2)
+GET  /api/catalog          catalogue with fit for this machine (step 3)
+GET  /api/check-record     check record for ?model=<id> [&file=<path>] (step 4)
+GET  /api/install          install plan / file verification for ?model= [&file=] (step 5)
+GET  /api/deployment       deployment record for ?model= [&file=] (step 6)
+GET  /api/feed             Home feed + status (Home)
+GET  /api/runtime          loopback runtime configuration state
+GET  /api/chat             chat readiness for ?model= [&file=]
+POST /api/chat             stream one answer (NDJSON) from the loopback runtime
+GET  /api/documents        document index status
+POST /api/documents/index  index a local folder of text files
+POST /api/documents/ask    stream a cited answer from the indexed documents
+GET  /api/benchmark        last measured result for ?model=
+POST /api/benchmark        run the local 3-run speed measurement
+GET  /api/acceptance       acceptance-test readiness + last recorded result
+POST /api/acceptance       run the three-question acceptance test
 """
 
 from __future__ import annotations
@@ -34,12 +46,15 @@ import os
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, catalog, localdata, product, sample_data
+from . import (
+    __version__, catalog, localdata, product, runtime, runtime_jobs, sample_data,
+)
 from .assess import assess
 from .probe import collect_machine
 
 DEFAULT_PORT = 8788
 HOST = "127.0.0.1"
+MAX_JSON_BODY = 64 * 1024
 WEB_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web"
 )
@@ -59,6 +74,52 @@ _CONTENT_TYPES = {
     ".ico": "image/x-icon",
     ".txt": "text/plain; charset=utf-8",
 }
+
+
+def _fixture_runtime_payload() -> dict:
+    """Response for the local-runtime routes while the console is in fixture mode."""
+    message = (
+        "Local mode required — synthetic fixture mode has no verified model file "
+        "or local data. Create console/data/catalogue.json and verify a model first."
+    )
+    return {
+        "sample": True,
+        "mode": "fixture",
+        "data_source": "fixture",
+        "data_source_label": product.SOURCE_LABELS["fixture"],
+        "notice": sample_data.SAMPLE_NOTICE,
+        "ok": False,
+        "error_code": "fixture_mode",
+        "error": message,
+        "configured": False,
+        "feature_enabled": runtime.feature_enabled(),
+        "base_url": None,
+        "host_label": None,
+        "runtime_model": None,
+        "config_error": None,
+        "runtime_notice": (
+            "No runtime configured — the console is showing the synthetic fixture "
+            "(console/data/catalogue.json is missing)."
+        ),
+        "runtime_file": runtime.RUNTIME_FILE,
+        "loopback_only": True,
+        "allowed_hosts": list(runtime.LOOPBACK_HOSTS),
+        "allowed": False,
+        "refusal": message,
+        "record": None,
+        "model_verified": False,
+        "model_refusal": message,
+        "has_index": False,
+        "index": {"ready": False, "files": 0, "chunks": 0, "folder": None},
+        "ask_allowed": False,
+        "ask_refusal": message,
+        "measured": False,
+        "result": None,
+        "label": "Not measured",
+        "ready": False,
+        "not_ready_reason": message,
+        "question_count": 3,
+    }
 
 
 def create_server(
@@ -84,14 +145,17 @@ def create_server(
             if verbose:
                 super().log_message(fmt, *args)
 
-        def _send(self, status: int, body: bytes, content_type: str) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
+        def _security_headers(self) -> None:
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", _CSP)
+
+        def _send(self, status: int, body: bytes, content_type: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self._security_headers()
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -105,6 +169,45 @@ def create_server(
 
         def _not_found(self) -> None:
             self._json(404, {"error": "not_found"})
+
+        # -- NDJSON streaming (chunked) ------------------------------------ #
+
+        def _start_ndjson(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/x-ndjson; charset=utf-8")
+            self.send_header("Transfer-Encoding", "chunked")
+            self._security_headers()
+            self.end_headers()
+
+        def _write_chunk(self, payload: dict) -> None:
+            data = (json.dumps(payload) + "\n").encode("utf-8")
+            self.wfile.write(f"{len(data):X}\r\n".encode("ascii"))
+            self.wfile.write(data)
+            self.wfile.write(b"\r\n")
+            self.wfile.flush()
+
+        def _end_chunks(self) -> None:
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+
+        def _read_json_body(self) -> dict:
+            raw_length = self.headers.get("Content-Length")
+            try:
+                length = int(raw_length) if raw_length is not None else 0
+            except ValueError:
+                raise ValueError("invalid Content-Length header") from None
+            if length <= 0:
+                return {}
+            if length > MAX_JSON_BODY:
+                raise ValueError(f"request body too large (limit {MAX_JSON_BODY} bytes)")
+            raw = self.rfile.read(length)
+            try:
+                obj = json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as error:
+                raise ValueError(f"invalid JSON body: {error}") from None
+            if not isinstance(obj, dict):
+                raise ValueError("JSON body must be an object")
+            return obj
 
         # -- static files -------------------------------------------------- #
 
@@ -120,7 +223,7 @@ def create_server(
                 return None
             return candidate if os.path.isfile(candidate) else None
 
-        # -- routes --------------------------------------------------------- #
+        # -- GET routes ----------------------------------------------------- #
 
         def _handle(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
@@ -204,7 +307,7 @@ def create_server(
                 return self._json(200, plan)
             if path == "/api/deployment":
                 if local:
-                    record = localdata.deployment_payload(
+                    record = runtime_jobs.deployment_payload(
                         data_root, arg("model"), arg("need"), probe_fn(),
                         arg("context"), file_arg=arg("file"),
                     )
@@ -230,6 +333,37 @@ def create_server(
                 if payload is None:
                     return self._not_found()
                 return self._json(200, payload)
+
+            # -- local runtime status (GET) ------------------------------- #
+            if path == "/api/runtime":
+                if local:
+                    return self._json(200, runtime_jobs.runtime_payload(data_root))
+                return self._json(200, _fixture_runtime_payload())
+            if path == "/api/chat":
+                if local:
+                    return self._json(200, runtime_jobs.chat_status(
+                        data_root, arg("model"), file_arg=arg("file"),
+                    ))
+                return self._json(200, _fixture_runtime_payload())
+            if path == "/api/documents":
+                if local:
+                    return self._json(200, runtime_jobs.documents_status(
+                        data_root, arg("model"), file_arg=arg("file"),
+                    ))
+                return self._json(200, _fixture_runtime_payload())
+            if path == "/api/benchmark":
+                if local:
+                    return self._json(200, runtime_jobs.benchmark_status(
+                        data_root, arg("model"), file_arg=arg("file"),
+                    ))
+                return self._json(200, _fixture_runtime_payload())
+            if path == "/api/acceptance":
+                if local:
+                    return self._json(200, runtime_jobs.acceptance_status(
+                        data_root, arg("model"), file_arg=arg("file"),
+                    ))
+                return self._json(200, _fixture_runtime_payload())
+
             if path.startswith("/api/"):
                 return self._not_found()
 
@@ -245,6 +379,137 @@ def create_server(
             content_type = _CONTENT_TYPES.get(ext, "application/octet-stream")
             self._send(200, body, content_type)
 
+        # -- POST routes ---------------------------------------------------- #
+
+        def _post_chat(self, body: dict) -> None:
+            prepared = runtime_jobs.chat_prepare(data_root, body)
+            cfg = prepared["cfg"]
+            meta = prepared["meta"]
+            self._start_ndjson()
+            try:
+                self._write_chunk({
+                    "type": "meta",
+                    "record": meta["record"],
+                    "host_label": meta["host_label"],
+                    "runtime_model": meta["runtime_model"],
+                })
+
+                def on_delta(piece: str) -> None:
+                    self._write_chunk({"type": "delta", "text": piece})
+
+                result = runtime.stream_completion(
+                    cfg["base_url"], cfg["model"], prepared["messages"],
+                    max_tokens=runtime_jobs.CHAT_MAX_TOKENS,
+                    timeout_s=cfg["timeout_s"], on_delta=on_delta,
+                )
+                fields = runtime_jobs.rate_fields(result)
+                self._write_chunk({
+                    "type": "done",
+                    **fields,
+                    "answer_chars": len(result["answer"]),
+                })
+                self._end_chunks()
+            except runtime.RuntimeCallError as error:
+                try:
+                    self._write_chunk({
+                        "type": "error",
+                        "error_code": error.kind,
+                        "error": str(error),
+                    })
+                    self._end_chunks()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def _post_ask(self, body: dict) -> None:
+            prepared = runtime_jobs.ask_prepare(data_root, body)
+            cfg = prepared["cfg"]
+            meta = prepared["meta"]
+            self._start_ndjson()
+            try:
+                self._write_chunk({
+                    "type": "meta",
+                    "record": meta["record"],
+                    "host_label": meta["host_label"],
+                    "runtime_model": meta["runtime_model"],
+                    "citations": meta["citations"],
+                    "index_folder": meta["index_folder"],
+                    "index_chunks": meta["index_chunks"],
+                    "no_matches": meta["no_matches"],
+                })
+
+                def on_delta(piece: str) -> None:
+                    self._write_chunk({"type": "delta", "text": piece})
+
+                result = runtime.stream_completion(
+                    cfg["base_url"], cfg["model"], prepared["messages"],
+                    max_tokens=runtime_jobs.ASK_MAX_TOKENS,
+                    timeout_s=cfg["timeout_s"], on_delta=on_delta,
+                )
+                fields = runtime_jobs.rate_fields(result)
+                self._write_chunk({
+                    "type": "done",
+                    **fields,
+                    "answer_chars": len(result["answer"]),
+                })
+                self._end_chunks()
+            except runtime.RuntimeCallError as error:
+                try:
+                    self._write_chunk({
+                        "type": "error",
+                        "error_code": error.kind,
+                        "error": str(error),
+                    })
+                    self._end_chunks()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def _handle_post(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            path = urllib.parse.unquote(parsed.path)
+            local = localdata.is_local_mode(data_root)
+            try:
+                body = self._read_json_body()
+            except ValueError as error:
+                return self._json(400, {
+                    "ok": False,
+                    "error_code": "bad_request",
+                    "error": str(error),
+                })
+            routes = {
+                "/api/chat", "/api/documents/index", "/api/documents/ask",
+                "/api/benchmark", "/api/acceptance",
+            }
+            if path not in routes:
+                return self._json(404, {"error": "not_found"})
+            if not local:
+                return self._json(409, _fixture_runtime_payload())
+            try:
+                if path == "/api/chat":
+                    return self._post_chat(body)
+                if path == "/api/documents/index":
+                    return self._json(200, runtime_jobs.documents_index(data_root, body))
+                if path == "/api/documents/ask":
+                    return self._post_ask(body)
+                if path == "/api/benchmark":
+                    return self._json(200, runtime_jobs.run_benchmark(data_root, body))
+                if path == "/api/acceptance":
+                    return self._json(200, runtime_jobs.run_acceptance(data_root, body))
+            except runtime_jobs.JobRefusal as refusal:
+                return self._json(refusal.status, refusal.payload())
+            except runtime.RuntimeCallError as error:
+                return self._json(502, runtime_jobs.transport_refusal(error))
+            except OSError as error:
+                return self._json(500, {
+                    "ok": False,
+                    "error_code": "storage_error",
+                    "error": f"Could not write a local result file: {error}",
+                })
+            return self._not_found()
+
         def do_GET(self):  # noqa: N802 - stdlib naming
             try:
                 self._handle()
@@ -253,6 +518,12 @@ def create_server(
 
         def do_HEAD(self):  # noqa: N802 - stdlib naming
             self.do_GET()
+
+        def do_POST(self):  # noqa: N802 - stdlib naming
+            try:
+                self._handle_post()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
