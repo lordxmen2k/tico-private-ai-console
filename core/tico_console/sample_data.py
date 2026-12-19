@@ -367,7 +367,7 @@ DEPLOYMENT = {
     "record_id": "DR-SAMPLE-0000",
     "date": "18 December 2026 (sample)",
     "acceptance_label": "✓ ACCEPTANCE PASSED (SAMPLE)",
-    "runtime": "Runestone (pinned, sample) · chat at localhost:3000",
+    "runtime": "Local runtime (pinned, sample) · chat at localhost:3000",
     "startup": "warm 4 s · cold 61 s (sample)",
     "checks_label": "7 of 7 passed (sample)",
     "rollback": "snapshot S-0000 saved — one-click restore (sample)",
@@ -428,7 +428,7 @@ FEED = {
             "kind": "update",
             "pill": "acc",
             "label": "UPDATE",
-            "title": "Runestone runtime update available (sample)",
+            "title": "Runtime update available (sample)",
             "body": (
                 "Tested against your model on this GPU (sample). Rollback snapshot "
                 "S-0000 is ready before anything changes."

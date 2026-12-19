@@ -20,7 +20,7 @@ import copy
 
 from . import product, recordauth, sample_data
 from .assess import assess
-from .probe import scope_from_machine
+from .probe import runtime_detection_from_machine, scope_from_machine
 
 DEFAULT_MODEL_ID = "kestrel-4-35b-a3b"
 
@@ -126,6 +126,7 @@ def machine_summary(machine: dict | None) -> dict:
         "ram_gb": round(_ram_gb(machine), 1),
         "free_disk_gb": _free_disk_gb(machine),
         "has_gpu": gpu is not None and bool(gpu.get("vram_mb")),
+        "runtime_detection": runtime_detection_from_machine(machine),
         "scope": scope,
         "scope_kind": scope["kind"],
         "scope_warning": scope["warning"],
@@ -295,6 +296,7 @@ def check_record(model_id: str | None, machine: dict | None = None,
     record["install_allowed"] = fit["verdict"] != "wont_fit"
     record["refusal_reason"] = None if record["install_allowed"] else f"Refused: {fit['detail']} on this machine."
     scope = scope_from_machine(machine)
+    record["runtime_detection"] = runtime_detection_from_machine(machine)
     record["probe_scope"] = scope
     record["scope_warning"] = scope["warning"]
     record["authentication"] = recordauth.sample_authentication("check")
@@ -331,7 +333,7 @@ def install_plan(model_id: str | None, need: str | None,
     steps = [
         {
             "key": "runtime",
-            "label": "Runtime <b>Runestone (pinned 0.6.x, sample)</b> installed",
+            "label": "Runtime <b>pinned runtime build (sample)</b> installed",
             "meta": "sample package",
             "sample": True,
         },
@@ -465,6 +467,7 @@ def deployment_record(model_id: str | None, need: str | None,
         "blocked": False,
         "client": copy.deepcopy(sample_data.CLIENT),
         "machine": summary,
+        "runtime_detection": summary["runtime_detection"],
         "probe_scope": scope,
         "scope_warning": scope["warning"],
         "assessment": {

@@ -35,7 +35,7 @@ from pathlib import Path
 
 from . import catalog, product, recordauth, runtime, sample_data
 from .assess import assess
-from .probe import scope_from_machine
+from .probe import runtime_detection_from_machine, scope_from_machine
 
 DATA_DIR_ENV = "TICO_CONSOLE_DATA_DIR"
 CATALOGUE_FILE = "catalogue.json"
@@ -557,6 +557,7 @@ def check_record_payload(data_dir: str, model_id: str | None,
         f" — {model['licence_note']}" if model["licence_note"] else ""
     )
     scope = scope_from_machine(machine)
+    detection = runtime_detection_from_machine(machine)
 
     record = {
         **_local_fields("check record computed from the file on disk"),
@@ -601,6 +602,7 @@ def check_record_payload(data_dir: str, model_id: str | None,
         "verified": ver["verified"],
         "install_allowed": install_allowed,
         "refusal_reason": refusal_reason,
+        "runtime_detection": detection,
         "probe_scope": scope,
         "scope_warning": scope["warning"],
     }
@@ -840,6 +842,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
     fit = catalog.fit_model(model, machine, context, sample=False)
     summary = catalog.machine_summary(machine)
     scope = scope_from_machine(machine)
+    detection = runtime_detection_from_machine(machine)
     ver = verify_model(data_dir, model, pins, file_arg)
 
     if not ver["verified"]:
@@ -849,6 +852,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
             "verified": False,
             "blocked_reason": ver["reason"] or "The model file is not verified.",
             "record_id": None,
+            "runtime_detection": detection,
             "probe_scope": scope,
             "scope_warning": scope["warning"],
             "model": {
@@ -1034,6 +1038,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
             "sample": False,
         },
         "machine": summary,
+        "runtime_detection": detection,
         "probe_scope": scope,
         "scope_warning": scope["warning"],
         "assessment": {

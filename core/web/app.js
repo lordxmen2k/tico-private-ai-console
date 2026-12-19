@@ -51,6 +51,7 @@
   let feedData = null;
   let currentRoute = "check";
   let appMode = "fixture";
+  let appVersion = "";
   let machineBusy = false;
   let catalogSeq = 0;
   let modelsDebounce = null;
@@ -158,6 +159,19 @@
     box.appendChild(document.createTextNode(" " + scopeWarningText(recordScope(data))));
     parent.appendChild(box);
     return box;
+  }
+
+  const RUNTIME_NOT_CONFIGURED_TEXT =
+    "Runtime detection is not configured in this build — the console uses the runtime named in console/data/runtime.json.";
+
+  function runtimeDetectionText(data) {
+    const direct = data && data.runtime_detection;
+    const fromMachine = data && data.machine ? data.machine.runtime_detection : null;
+    const detection = direct || fromMachine;
+    if (detection && typeof detection.message === "string" && detection.message) {
+      return detection.message;
+    }
+    return RUNTIME_NOT_CONFIGURED_TEXT;
   }
 
   function fmtGb(value) {
@@ -515,21 +529,22 @@
       $("hostChip").textContent = SAMPLE_HOST;
     }
 
+    const versionLabel = appVersion ? "v" + appVersion : "version unknown";
     if (appMode === "local") {
-      $("sideMode").textContent = "v0.5 · local data (console/data)";
+      $("sideMode").textContent = versionLabel + " · local data (console/data)";
       $("planName").textContent = "LOCAL";
       $("planRenew").hidden = true;
       $("planRenew").textContent = "";
       $("planTiny").textContent = "No plan configured";
     } else if (appMode === "fixture") {
-      $("sideMode").textContent = "v0.5 · synthetic fixture (placeholder)";
+      $("sideMode").textContent = versionLabel + " · synthetic fixture (placeholder)";
       const plan = needsData && needsData.plan;
       $("planName").textContent = plan ? plan.tier + " · SAMPLE" : "PRO · SAMPLE";
       $("planRenew").hidden = false;
       $("planRenew").textContent = plan ? "Renews " + plan.renews : "Renews 18 Dec 2027";
       $("planTiny").textContent = "Sample licence — demo only";
     } else {
-      $("sideMode").textContent = "v0.5 · reading…";
+      $("sideMode").textContent = versionLabel + " · reading…";
       $("planName").textContent = "TICO INTERNET";
       $("planRenew").hidden = true;
       $("planRenew").textContent = "";
@@ -569,7 +584,6 @@
     const gpus = machine.gpus || [];
     const gpu = bestGpu(gpus);
     const disks = machine.disks || [];
-    const runtimes = machine.runtimes || {};
     const scope = recordScope({ machine: machine, assessment: assessment });
     const inContainer = Boolean(scope && scope.kind === "container");
     const scopeBanner = $("scopeBanner");
@@ -647,10 +661,7 @@
       addRow(facts, "Storage", [inContainer ? "no mounted disk reported (container view)" : "no mounted disk reported"]);
     }
 
-    const runtimeNodes = [
-      "Runestone: " + (runtimes.runestone ? "installed" : "not installed") +
-      " · ContainerKit: " + (runtimes.containerkit ? "detected" : "not found"),
-    ];
+    const runtimeNodes = [runtimeDetectionText(machine)];
     if (inContainer) runtimeNodes.push(pill("container view", "warn"));
     addRow(facts, "Runtimes", runtimeNodes);
 
@@ -1005,6 +1016,7 @@
     rows.push(
       ["Format", [data.format]],
       ["Run mode", [data.run_mode]],
+      ["Runtime detection", [runtimeDetectionText(data)]],
       ["Licence", [data.licence]],
       ["Checked", [checkedLine]]
     );
@@ -1348,12 +1360,12 @@
       "point at the model file and verify it against its expected-hash pin.";
     doc.appendChild(note);
 
-    if (data.recheck) {
-      const rkv = el("div", "kv tight");
-      rkv.style.marginTop = "10px";
-      kvRows(rkv, [["Latest re-check", [data.recheck.label || "—"]]]);
-      doc.appendChild(rkv);
-    }
+    const rkv = el("div", "kv tight");
+    rkv.style.marginTop = "10px";
+    const rrows = [["Runtime detection", [runtimeDetectionText(data)]]];
+    if (data.recheck) rrows.push(["Latest re-check", [data.recheck.label || "—"]]);
+    kvRows(rkv, rrows);
+    doc.appendChild(rkv);
 
     planCard.appendChild(el("h3", null, "Your plan (local)"));
     planCard.appendChild(el("p", "note", "No plan is configured in local mode. Nothing is billed and no licence service exists."));
@@ -1408,6 +1420,7 @@
       ["Model", [data.model.name + " · " + data.model.quant + " · SHA-256 ", el("span", "mono", data.model.sha256)]],
       ["Expected pin", [el("span", "mono", data.model.expected_sha256 || "—")]],
       ["Runtime", [data.runtime]],
+      ["Runtime detection", [runtimeDetectionText(data)]],
       ["Measured here", [measured.label || "Not measured"]],
       ["Start-up", [data.startup]],
       ["Your data", [data.data.label]],
@@ -1568,6 +1581,7 @@
     kvRows(kv, [
       ["Model", [data.model.name + " · " + data.model.quant + " · SHA-256 ", el("span", "mono", data.model.sha256)]],
       ["Runtime", [data.runtime]],
+      ["Runtime detection", [runtimeDetectionText(data)]],
       ["Measured here (sample)", [
         "prompt " + fmtNum(measured.prompt_tps) + " t/s · decode " + fmtNum(measured.decode_tps) +
         " t/s (median token) · " + fmtNum(measured.vram_used_gb) + " of " + fmtNum(measured.vram_total_gb) + " GB VRAM",
@@ -2926,6 +2940,12 @@
 
   async function boot() {
     bindEvents();
+    try {
+      const health = await api("/api/health");
+      appVersion = health && health.version ? String(health.version) : "";
+    } catch (_error) {
+      appVersion = "";
+    }
     try {
       needsData = await api("/api/needs");
       if (needsData.mode) appMode = needsData.mode;

@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from tico_console import localdata
+from tico_console import localdata, probe
 from tico_console.server import create_server
 
 MODEL_BYTES = b"GGUF\x03\x00\x00\x00" + b"synthetic local test weights payload " * 64
@@ -36,7 +36,7 @@ def machine(vram_mb=12282, ram_gb=63.7, free_gb=5591.5):
             "driver": "32.0.16.1060",
         }] if vram_mb else [],
         "disks": [{"mount": "D:\\", "free_gb": free_gb, "total_gb": 7451.9}],
-        "runtimes": {"runestone": False, "containerkit": False},
+        "runtime_detection": probe.runtime_detection_not_configured("test fixture"),
         "elevated": False,
     }
 

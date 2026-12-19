@@ -1,4 +1,4 @@
-# Tico Private AI Console — core (v0.6: container image with container-scope notice, keyed authentication, re-check, BM25 retrieval)
+# Tico Private AI Console — core (v0.6.2: honest runtime detection, container image with container-scope notice, keyed authentication, re-check, BM25 retrieval)
 
 A Tico Internet LLC product · ticointernet.com
 
@@ -61,9 +61,21 @@ from inside the container instead of recommending a hardware upgrade. Check and 
 carry `probe_scope` and `scope_warning` (covered by the keyed authentication tag). On a host run
 there is no banner and the screen is unchanged (`scope.kind: "host"`).
 
+v0.6.2 makes runtime detection honest. The machine snapshot makes **no runtime claim** unless the
+owner supplies the git-ignored `console/data/probe.json` with a `runtimes` list of `label` +
+`executable` entries; each entry is checked on `PATH` (win32 hosts resolve `PATHEXT`) and reported
+as `label: found` or `label: not found`. With no file — or a file that is missing, unreadable,
+empty, too large, malformed, lists no runtimes, or has an entry without a label or executable — the
+snapshot, the Machine check Runtimes row, the check record and the deployment record all say
+`Runtime detection is not configured in this build (<reason>) — the console uses the runtime named
+in console/data/runtime.json.` and no found/not-found claim is made. The shipped package and UI
+carry no placeholder runtime names. The sidebar footer shows the version reported by `/api/health`
+(`v0.6.2 · local data (console/data)`) instead of a hardcoded old label.
+
 ## Status
 
-- **Built and tested (v0.6.1):** 255 tests. All eleven screens from v0.3/v0.4 remain; v0.5 adds
+- **Built and tested (v0.6.2):** 302 tests (on the win32 host 301 pass and one POSIX-only test is
+  skipped). All eleven screens from v0.3/v0.4 remain; v0.5 adds
   keyed authentication of check/deployment records + verify path + tamper detection (4, 6), the
   `--recheck` command with a deployment-record section (6), and BM25 + phrase-boost retrieval with
   configurable limits, the minimum-score no-support gate and UNGROUNDED marking (9, 11, 6). v0.5.3
@@ -71,8 +83,10 @@ there is no banner and the screen is unchanged (`scope.kind: "host"`).
   prose after `[n]` markers are removed is **marker only — no answer text** (amber, citations still
   listed) and keeps the acceptance test INCOMPLETE. v0.6 adds the container image, the explicit
   `--host 0.0.0.0` container opt-in and the in-container smoke script. v0.6.1 adds container-scope
-  detection and the container-only notice on the Machine check screen and in records. Every screen
-  states its data source.
+  detection and the container-only notice on the Machine check screen and in records. v0.6.2 adds
+  honest runtime detection: unconfigured wording by default (no runtime claim) and owner-supplied
+  `probe.json` entries reported by label, in the snapshot, UI and records; the sidebar footer shows
+  the version from `/api/health`. Every screen states its data source.
 - **Not built:** public-key signatures (stdlib has no signing primitives; keyed HMAC-SHA256 only),
   starting or stopping the runtime (you start it; the console only talks to it), model download,
   fine-tuning (hand-off only), licence / entitlement gate, a scheduling daemon for re-checks (the
@@ -123,6 +137,7 @@ console/data/
   models/<file>      the model files the catalogue points at
   feed.json          optional Home feed items ("optional feed file")
   runtime.json       optional runtime endpoint + model id (loopback only; default: none)
+  probe.json         optional owner-supplied runtime-detection entries (label + executable)
   record-key.txt     optional owner-held key for keyed authentication (HMAC-SHA256)
   docsearch.json     optional retrieval limits (top_k, bm25_k1, bm25_b, phrase_boost, min_score, chunk_chars, max_file_bytes, max_files)
   recheck.json       written by `--recheck`: run time and per-model result
@@ -206,6 +221,31 @@ this machine, point the console at it:
 chip reads “No runtime configured”, the screens show the same note, and the runtime POST routes
 answer `409 no_runtime`. The v0.3 screens (plus keyed authentication, `--recheck` and
 `--verify-record`) keep working unchanged.
+
+### `probe.json` (optional — owner-supplied runtime detection)
+
+The console ships no runtime names and makes **no runtime claim** by default: with no
+`console/data/probe.json`, the snapshot, the Machine check Runtimes row and every record say
+`Runtime detection is not configured in this build — the console uses the runtime named in
+console/data/runtime.json.` To have the console check for runtimes the owner cares about, list a
+label and an executable name per entry in the git-ignored `console/data/probe.json`:
+
+```json
+{
+  "runtimes": [
+    { "label": "Your Runtime Label", "executable": "your-runtime-executable" },
+    { "label": "Another Label", "executable": "another-executable" }
+  ]
+}
+```
+
+A top-level list of the same entry objects is also accepted. Each `executable` is looked up on
+`PATH` (win32 hosts try the `PATHEXT` extensions); entries are reported as `label: found` /
+`label: not found`, and in records as
+`runtime_detection: {configured, status, reason, entries: [{label, executable, found}], message}`.
+Missing, unreadable, empty, oversized (> 64 KB), non-UTF-8, malformed, empty-list or invalid
+entries all fall back to the unconfigured wording with a short reason — never a found/not-found
+claim. Names stay in the owner's data directory and are never part of the repository.
 
 ### `catalogue.json`
 
@@ -455,8 +495,8 @@ measurements on the machine.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.6.1"}` |
-| `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "scope": <scope>, "data_source": "probe"}` — fresh probe each call; `scope` is `{kind, label, in_container, reason, warning}` (`container` or `host`) |
+| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.6.2"}` |
+| `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "scope": <scope>, "data_source": "probe"}` — fresh probe each call; `machine.runtime_detection` is `{configured, status, reason, entries, message}` (unconfigured by default, owner entries from `console/data/probe.json` when supplied); `scope` is `{kind, label, in_container, reason, warning}` (`container` or `host`) |
 | `GET /api/needs` | needs + context spec + plan/client (`data_source: "local"` or `"fixture"`) |
 | `GET /api/catalog?need=&context=` | catalogue with fit against this machine (`data_source`, `mode`, `counts`, `models`) |
 | `GET /api/check-record?model=&context=[&file=]` | local: record computed from the actual file + `authentication` block (authenticated tag or UNAUTHENTICATED with reason); fixture: sample record + sample UNAUTHENTICATED block (404 unknown model) |
@@ -490,10 +530,17 @@ cd console/core
 python -m pytest -q
 ```
 
-**255 tests**:
+**302 tests** (on the win32 host 301 pass and one POSIX-only test is skipped):
 
 - `test_probe.py` / `test_assess.py` — pure parsers, generic hardware labels, live probe against
   this host, every readiness tier boundary, synthetic copy.
+- `test_runtime_detection.py` — unconfigured-by-default snapshot and wording (no runtime names),
+  owner-supplied `probe.json` (object with `runtimes` list or top-level list) reporting synthetic
+  labels as found/not found, PATH lookup with injected `PATHEXT` order and exact non-extension
+  names, fallback cases (empty, whitespace, malformed JSON, wrong shape, empty list, invalid entry,
+  missing/blank label or executable, non-UTF-8, too large, directory), the `/api/machine` opt-in
+  through the data directory, and check/deployment records (local, blocked, fixture) carrying
+  `runtime_detection` with no claim not made, covered by the keyed authentication tag.
 - `test_container_scope.py` — container-scope detection with simulated marker files present and
   absent (`/.dockerenv`, `/run/.containerenv`), cgroup token matching, the `TICO_CONSOLE_SCOPE`
   override in both directions, the probe snapshot carrying `scope`, container-scoped assessment
@@ -549,7 +596,10 @@ python -m pytest -q
   `ProxyHandler({})`, `_RefuseRedirect`, `require_loopback`), no third-party vendor names in core
   code/UI, no external URLs or `XMLHttpRequest`/`WebSocket` in `web/`, every `fetch(` call passes
   the `path` variable, fixture data isolated to `sample_data.py`, `--host 0.0.0.0` is an
-  explicit opt-in, and the web UI carries the container-scope banner copy and `probe_scope`.
+  explicit opt-in, the web UI carries the container-scope banner copy and `probe_scope`, no
+  placeholder runtime names in the package or web UI, the honest runtime-detection copy and
+  `runtimeDetectionText` in the UI, and the sidebar version coming from `/api/health` (no hardcoded
+  old version label).
 
 `tests/container_smoke.py` is a runnable check (not collected by pytest): it creates a synthetic
 data directory in a temporary folder, starts `FakeRuntime` on `127.0.0.1`, starts the real server
@@ -595,7 +645,7 @@ console/
       index.html         all eleven screens (single-page, hash routes)
       app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens
       console.css        shared styles (same palette as ../../mockups)
-    tests/               pytest suite (255 tests) + container_smoke.py (loopback stub smoke check)
+    tests/               pytest suite (302 tests) + container_smoke.py (loopback stub smoke check)
     verification/        screen captures (v0.3 + v0.4 + v0.5) and run notes (incl. container scope)
     pyproject.toml       metadata + pytest config (no runtime dependencies)
     LICENSE              Apache-2.0

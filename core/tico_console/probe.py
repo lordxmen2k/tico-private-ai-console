@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ctypes
 import datetime
+import json
 import os
 import platform
 import re
@@ -129,6 +130,175 @@ def scope_from_machine(machine: dict | None) -> dict:
         ))
         return scope_for(kind, reason)
     return scope_for(SCOPE_HOST, "no container marker found")
+
+
+# --------------------------------------------------------------------------- #
+# Runtime detection (optional, owner-configured in console/data/probe.json)
+# --------------------------------------------------------------------------- #
+
+PROBE_FILE = "probe.json"
+PROBE_MAX_BYTES = 64 * 1024
+WINDOWS_PATHEXT_DEFAULT = ".COM;.EXE;.BAT;.CMD"
+RUNTIME_DETECTION_TEXT = (
+    "Runtime detection is not configured in this build — "
+    "the console uses the runtime named in console/data/runtime.json."
+)
+
+
+def runtime_detection_not_configured(reason: str) -> dict:
+    """Return the honest unconfigured state — no runtime claim is made."""
+    reason = str(reason or "not configured")
+    return {
+        "configured": False,
+        "status": "not_configured",
+        "reason": reason,
+        "entries": [],
+        "message": (
+            "Runtime detection is not configured in this build "
+            f"({reason}) — the console uses the runtime named in console/data/runtime.json."
+        ),
+    }
+
+
+def find_executable(name: str, *, path: str | None = None,
+                    pathext: str | None = None,
+                    is_windows: bool | None = None) -> str | None:
+    """Resolve an executable name on PATH; on win32 hosts use PATHEXT extensions."""
+    if not isinstance(name, str):
+        return None
+    name = name.strip()
+    if not name or any(sep in name for sep in ("/", "\\")) or name in (".", ".."):
+        return None
+    windows = (os.name == "nt") if is_windows is None else bool(is_windows)
+    candidates = [name]
+    if windows:
+        raw_ext = os.environ.get("PATHEXT", WINDOWS_PATHEXT_DEFAULT) if pathext is None else pathext
+        ext_list = [
+            ext.strip() for ext in (raw_ext or WINDOWS_PATHEXT_DEFAULT).split(";")
+            if ext.strip()
+        ]
+        lower = name.lower()
+        if not any(lower.endswith(ext.lower()) for ext in ext_list):
+            candidates = [name + ext for ext in ext_list]
+    search_path = os.environ.get("PATH", "") if path is None else path
+    for directory in (search_path or "").split(os.pathsep):
+        directory = directory.strip().strip('"')
+        if not directory:
+            continue
+        for candidate in candidates:
+            full = os.path.join(directory, candidate)
+            try:
+                if os.path.isfile(full) and os.access(full, os.X_OK):
+                    return full
+            except OSError:
+                continue
+    return None
+
+
+def collect_runtime_detection(data_dir: str | None = None, *,
+                              path: str | None = None,
+                              pathext: str | None = None,
+                              is_windows: bool | None = None) -> dict:
+    """Report owner-listed runtimes found on PATH, or say detection is unconfigured.
+
+    ``console/data/probe.json`` holds entries with a ``label`` and an
+    ``executable`` name. Real names stay in the owner's data directory; the
+    repository ships no placeholder names. Anything missing, unreadable,
+    malformed or empty falls back to the unconfigured wording with a short
+    reason, and no found/not-found claim is made.
+    """
+    if not data_dir:
+        return runtime_detection_not_configured(f"no data directory for {PROBE_FILE}")
+    probe_path = os.path.join(data_dir, PROBE_FILE)
+    if not os.path.exists(probe_path):
+        return runtime_detection_not_configured(f"{PROBE_FILE} not present")
+    try:
+        with open(probe_path, "rb") as handle:
+            raw = handle.read(PROBE_MAX_BYTES + 1)
+    except OSError:
+        return runtime_detection_not_configured(f"{PROBE_FILE} could not be read")
+    if len(raw) > PROBE_MAX_BYTES:
+        return runtime_detection_not_configured(f"{PROBE_FILE} is too large")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return runtime_detection_not_configured(f"{PROBE_FILE} is not valid UTF-8")
+    if not text.strip():
+        return runtime_detection_not_configured(f"{PROBE_FILE} is empty")
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        return runtime_detection_not_configured(f"{PROBE_FILE} is not valid JSON")
+    if isinstance(doc, dict):
+        raw_entries = doc.get("runtimes")
+    elif isinstance(doc, list):
+        raw_entries = doc
+    else:
+        raw_entries = None
+    if not isinstance(raw_entries, list):
+        return runtime_detection_not_configured(f"{PROBE_FILE} needs a runtimes list")
+    if not raw_entries:
+        return runtime_detection_not_configured(f"{PROBE_FILE} lists no runtimes")
+
+    entries: list[dict] = []
+    for item in raw_entries:
+        if not isinstance(item, dict):
+            return runtime_detection_not_configured(f"{PROBE_FILE} has an invalid entry")
+        label = item.get("label")
+        executable = item.get("executable")
+        if not isinstance(label, str) or not label.strip():
+            return runtime_detection_not_configured(f"{PROBE_FILE} entries need a label")
+        if not isinstance(executable, str) or not executable.strip():
+            return runtime_detection_not_configured(f"{PROBE_FILE} entries need an executable")
+        label = " ".join(label.split())
+        executable = executable.strip()
+        found = find_executable(
+            executable, path=path, pathext=pathext, is_windows=is_windows
+        ) is not None
+        entries.append({"label": label, "executable": executable, "found": found})
+
+    return {
+        "configured": True,
+        "status": "configured",
+        "reason": f"{PROBE_FILE} configured",
+        "entries": entries,
+        "message": " · ".join(
+            f"{entry['label']}: {'found' if entry['found'] else 'not found'}"
+            for entry in entries
+        ),
+    }
+
+
+def runtime_detection_from_machine(machine: dict | None) -> dict:
+    """Normalise runtime detection from a machine snapshot (unconfigured when absent)."""
+    detection = (
+        (machine or {}).get("runtime_detection") if isinstance(machine, dict) else None
+    )
+    if (isinstance(detection, dict)
+            and isinstance(detection.get("configured"), bool)
+            and isinstance(detection.get("message"), str)
+            and detection.get("message")):
+        if not detection["configured"]:
+            return runtime_detection_not_configured(
+                str(detection.get("reason") or "not configured")
+            )
+        entries = []
+        for item in detection.get("entries") or []:
+            if not isinstance(item, dict) or not isinstance(item.get("label"), str):
+                continue
+            entries.append({
+                "label": item["label"],
+                "executable": str(item.get("executable") or ""),
+                "found": bool(item.get("found")),
+            })
+        return {
+            "configured": True,
+            "status": "configured",
+            "reason": str(detection.get("reason") or f"{PROBE_FILE} configured"),
+            "entries": entries,
+            "message": str(detection["message"]),
+        }
+    return runtime_detection_not_configured("probe snapshot carried no runtime detection")
 
 
 # --------------------------------------------------------------------------- #
@@ -372,7 +542,7 @@ def _linux_disks() -> list[dict]:
 
 # ---- public API ----------------------------------------------------------- #
 
-def collect_machine() -> dict:
+def collect_machine(data_dir: str | None = None) -> dict:
     """Read this machine and return a JSON-serialisable snapshot. Never raises.
 
     Structure::
@@ -387,11 +557,16 @@ def collect_machine() -> dict:
           "memory_gb": float,
           "gpus": [{"name", "vram_mb", "vram_gb", "driver"}],
           "disks": [{"mount", "free_gb", "total_gb"}],
-          "runtimes": {"runestone": bool, "containerkit": bool},
+          "runtime_detection": {"configured": bool, "status", "reason",
+                                "entries": [{"label", "executable", "found"}],
+                                "message"},
           "elevated": bool,
           "scope": {"kind": "host" | "container", "label", "in_container",
                     "reason", "warning"}
         }
+
+    ``data_dir`` is only read for the optional owner-supplied ``probe.json``.
+    With no file, no runtime claim is made.
     """
     kind = platform_kind()
     supported = kind in ("win", "linux")
@@ -435,10 +610,7 @@ def collect_machine() -> dict:
         "memory_gb": round(memory_bytes / GIB, 1) if memory_bytes else 0.0,
         "gpus": gpus,
         "disks": disks,
-        "runtimes": {
-            "runestone": shutil.which("runestone") is not None,
-            "containerkit": shutil.which("containerkit") is not None,
-        },
+        "runtime_detection": collect_runtime_detection(data_dir),
         "elevated": bool(info.get("elevated")),
         "scope": detect_scope(),
     }

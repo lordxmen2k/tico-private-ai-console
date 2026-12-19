@@ -248,3 +248,34 @@ def test_web_ui_has_container_scope_copy():
     assert "container view" in js
     assert "probe_scope" in js
     assert ".scope-banner" in css
+
+
+def test_core_has_no_placeholder_runtime_names():
+    """The placeholder runtime names are gone from shipped code and web assets."""
+    placeholder = re.compile("runes" + "tone|contain" + "erkit", re.IGNORECASE)
+    for path in _py_files(PACKAGE):
+        text = path.read_text(encoding="utf-8")
+        assert placeholder.search(text) is None, f"{path}: {placeholder.search(text).group(0)}"
+    for name in ("index.html", "app.js", "console.css"):
+        text = (WEB / name).read_text(encoding="utf-8")
+        assert placeholder.search(text) is None, f"{name}: {placeholder.search(text).group(0)}"
+
+
+def test_web_ui_has_runtime_detection_copy():
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "Runtime detection is not configured in this build" in js
+    assert "console/data/runtime.json" in js
+    assert "runtime_detection" in js
+    assert "Runtime detection" in js
+    assert "runtimeDetectionText" in js
+
+
+def test_web_ui_sidebar_version_comes_from_health():
+    index = (WEB / "index.html").read_text(encoding="utf-8")
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert 'id="sideMode">reading data source…' in index
+    assert 'api("/api/health")' in js
+    assert "appVersion" in js
+    assert "version unknown" in js
+    assert 'v0.5 ·' not in js
+    assert "v0.5 ·" not in index

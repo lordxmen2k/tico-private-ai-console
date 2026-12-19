@@ -7,7 +7,7 @@ import urllib.request
 
 import pytest
 
-from tico_console import __version__
+from tico_console import __version__, probe
 from tico_console.server import create_server
 
 FAKE_MACHINE = {
@@ -25,7 +25,7 @@ FAKE_MACHINE = {
         "driver": "32.0.16.1060",
     }],
     "disks": [{"mount": "D:\\", "free_gb": 5591.5, "total_gb": 7451.9}],
-    "runtimes": {"runestone": True, "containerkit": True},
+    "runtime_detection": probe.runtime_detection_not_configured("test fixture"),
     "elevated": False,
 }
 

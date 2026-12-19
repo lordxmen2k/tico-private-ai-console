@@ -128,7 +128,7 @@ def create_server(
     port: int = DEFAULT_PORT,
     host: str = HOST,
     web_dir: str = WEB_DIR,
-    probe_fn=collect_machine,
+    probe_fn=None,
     assess_fn=assess,
     verbose: bool = False,
     data_dir: str | None = None,
@@ -136,6 +136,8 @@ def create_server(
     """Create the HTTP server. ``port=0`` lets the OS pick a free port."""
     web_root = os.path.realpath(web_dir)
     data_root = localdata.resolve_data_dir(data_dir)
+    if probe_fn is None:
+        probe_fn = lambda: collect_machine(data_root)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = f"TicoConsole/{__version__}"

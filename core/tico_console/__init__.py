@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tico Private AI Console — local verification and deployment console.
 
-v0.5 works against a git-ignored local data directory (``console/data``):
+The console works against a git-ignored local data directory (``console/data``):
 catalogue, expected-hash pins, model files and an optional feed file. Check
 records, install verification and the deployment record are computed from the
 actual file on disk. Records carry keyed authentication (HMAC-SHA256), not a
@@ -17,7 +17,10 @@ only), chat, BM25 + phrase-boost document search (limits in
 acceptance test work locally and write their results into the deployment record;
 otherwise every affected screen says "No runtime configured". When no local data
 directory is configured, the screens fall back to the synthetic fixture in
-``sample_data.py`` and say so on every screen. See README.md in this folder.
+``sample_data.py`` and say so on every screen. Runtime detection is
+unconfigured by default: no runtime claim is made unless the owner supplies
+``console/data/probe.json`` with ``label`` + ``executable`` entries. See
+README.md in this folder.
 """
 
-__version__ = "0.6.1"
+__version__ = "0.6.2"

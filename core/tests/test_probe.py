@@ -64,7 +64,7 @@ def test_collect_machine_live_returns_a_real_snapshot():
     machine = probe.collect_machine()
     for key in (
         "captured_at", "hostname", "system", "supported", "os", "cpu",
-        "memory_gb", "gpus", "disks", "runtimes", "elevated",
+        "memory_gb", "gpus", "disks", "runtime_detection", "elevated",
     ):
         assert key in machine, f"missing key {key}"
 
@@ -90,9 +90,14 @@ def test_collect_machine_live_returns_a_real_snapshot():
         assert disk["total_gb"] > 0
         assert 0 <= disk["free_gb"] <= disk["total_gb"]
 
-    assert set(machine["runtimes"]) == {"runestone", "containerkit"}
-    assert isinstance(machine["runtimes"]["runestone"], bool)
-    assert isinstance(machine["runtimes"]["containerkit"], bool)
+    detection = machine["runtime_detection"]
+    assert set(detection) >= {"configured", "status", "reason", "entries", "message"}
+    assert detection["configured"] is False
+    assert detection["entries"] == []
+    assert "Runtime detection is not configured in this build" in detection["message"]
+    assert "console/data/runtime.json" in detection["message"]
+    assert "probe.json" in detection["reason"]
+    assert "runtimes" not in machine
     assert isinstance(machine["elevated"], bool)
     assert isinstance(machine["hostname"], str) and machine["hostname"]
 

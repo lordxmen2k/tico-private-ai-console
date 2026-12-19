@@ -142,6 +142,25 @@ container scope. The host run was checked separately and reports `scope.kind: "h
 banner. No screenshot was added for this change; it is covered by tests and the container run's
 recorded output. Run identities, container IDs and hostnames are not recorded here.
 
+## Runtime detection wording (19 Dec 2026, v0.6.2)
+
+The Runtimes row on the Machine check screen previously named placeholder runtimes and reported
+them "not installed" / "not found" on any machine that did not have them, which was a claim the
+console cannot make. Runtime detection is now unconfigured by default: with no
+`console/data/probe.json` the snapshot, the Runtimes row and both records say *Runtime detection is
+not configured in this build … the console uses the runtime named in console/data/runtime.json.*
+An owner may supply `label` + `executable` entries in the git-ignored
+`console/data/probe.json`; each is looked up on `PATH` (win32 hosts use `PATHEXT`) and reported by
+label as found or not found. Missing, unreadable, empty, malformed or invalid files fall back to
+the unconfigured wording with a short reason. The shipped package and UI no longer contain
+placeholder runtime names, and the sidebar footer shows the version from `/api/health` rather than
+a hardcoded old label.
+
+Verified by the unit suite on the host (**301 passed, 1 POSIX-only test skipped**; 302 tests) and
+by restarting only the console against the same local data directory to confirm the Runtimes row
+shows the unconfigured wording with no `probe.json` present. No screenshot was added for this
+change and no capture, record or other artefact from the live host run is stored in the repository.
+
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 
 The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic
