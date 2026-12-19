@@ -46,6 +46,19 @@ the temporary copy. The temporary record key for `v05-02`/`v05-03` was a synthet
 written only into the temporary `data/record-key.txt` and deleted with the temp directory; no key
 value is shown in any capture.
 
+## Real-runtime discovery check (18 Dec 2026)
+
+On 18 Dec 2026 a read-only discovery pass was made on the console host, looking for an inference
+runtime already installed or already listening on loopback, and for local model files already
+present. No inference process was running and no loopback port commonly used by local inference
+servers was listening, so **no real runtime was exercised** for this note. Nothing was started,
+installed, downloaded or changed, and `console/data/runtime.json` was not created. The runtime
+screens therefore remain **stub/fixture-only** in every capture listed below.
+
+The identity of whatever runtimes or model files exist on the host, and the prompts, documents and
+results of any future real run, are deliberately kept out of this repository. A real run's
+screenshots, records and reports live only in the git-ignored `console/data/` directory.
+
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 
 The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic
