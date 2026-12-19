@@ -161,6 +161,24 @@ by restarting only the console against the same local data directory to confirm 
 shows the unconfigured wording with no `probe.json` present. No screenshot was added for this
 change and no capture, record or other artefact from the live host run is stored in the repository.
 
+## v0.7.0 — model providers
+
+Providers are owner-configured only in the git-ignored `console/data/providers.json`; every
+provider ships disabled and the shipped example (`console/providers.example.json`) carries
+placeholders only. The live check on port 8791 ran the console against the local data directory
+with one owner-enabled read-only remote catalog: the Models screen showed the unchanged **Local
+models** list above a separate **Remote catalogs** section with the provider state and its cached
+entries flagged as informational, the **Refresh catalogs** action re-read the provider's catalog
+and updated the cached list and fetch time, and the **Settings — providers** screen showed the
+provider state, auth source and cache age without displaying any token. With the provider host
+unreachable, the same screens kept showing the last good cached list with its age and the
+provider's error state, and the local model list was unchanged. Offline behaviour was also checked
+against the cached list without a refresh. Captures from the live run contain real catalog names
+and stay under the git-ignored `console/data/local-run/`; none are committed, and no token value
+appears in any payload, log, cache or capture. The suite covers config parsing, env and file
+tokens, redaction, unreachable/rate-limited/malformed/bad-token/redirect cases, cache retention
+and the provider API routes; see `core/README.md` §Tests.
+
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 
 The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic

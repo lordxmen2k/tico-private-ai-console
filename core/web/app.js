@@ -7,7 +7,7 @@
   const STORAGE_KEY = "tico.console.v03.state";
   const ROUTES = [
     "check", "need", "models", "check-record", "install", "deployment", "home",
-    "chat", "documents", "benchmark", "acceptance",
+    "chat", "documents", "benchmark", "acceptance", "settings",
   ];
   const TITLES = {
     check: "Step 1 of 6 — Machine check",
@@ -21,6 +21,7 @@
     documents: "Local runtime — Document search",
     benchmark: "Local runtime — Speed measurement",
     acceptance: "Local runtime — Acceptance test",
+    settings: "Settings — model providers",
   };
   const BANNERS = {
     check: "bannerCheck",
@@ -34,6 +35,7 @@
     documents: "bannerDocs",
     benchmark: "bannerBench",
     acceptance: "bannerAccept",
+    settings: "bannerSettings",
   };
   const SAMPLE_HOST = "Sample client · Northwind Trading Co. · M-0000 (sample)";
 
@@ -69,6 +71,8 @@
   let benchBusy = false;
   let acceptStatus = null;
   let acceptBusy = false;
+  let providersData = null;
+  let providersBusy = false;
 
   function defaultState() {
     return { need: "documents", model: null, context: 8000, installed: false, file: null };
@@ -563,6 +567,7 @@
       documents: Boolean(state.installed),
       benchmark: Boolean(state.installed),
       acceptance: Boolean(state.installed),
+      settings: false,
     };
     for (const link of document.querySelectorAll("#nav a.step")) {
       const r = link.dataset.route;
@@ -957,7 +962,198 @@
       "catalogue and pins read from console/data; fit is computed from this machine's live probe."
     );
     renderModels();
+    renderRemoteCatalogs(data);
     updateChrome(currentRoute);
+  }
+
+  // ------------------------------------------------------------------ //
+  // remote catalogs + Settings (model providers)
+  // ------------------------------------------------------------------ //
+
+  const PROVIDER_STATUS_LABELS = {
+    ok: "LIVE CATALOG",
+    disabled: "DISABLED",
+    local_runtime: "LOCAL RUNTIME",
+    never_fetched: "NOT FETCHED",
+    unreachable: "UNREACHABLE",
+    timeout: "TIMEOUT",
+    rate_limited: "RATE LIMITED",
+    auth_error: "AUTH FAILED",
+    malformed: "MALFORMED RESPONSE",
+    http_error: "HTTP ERROR",
+    redirect: "REDIRECT REFUSED",
+    token_missing: "TOKEN NOT CONFIGURED",
+    config_error: "CONFIG ERROR",
+  };
+
+  function providerStatusPill(status) {
+    const label = PROVIDER_STATUS_LABELS[status] || String(status || "UNKNOWN").toUpperCase();
+    if (status === "ok") return pill(label, "ok");
+    if (status === "disabled" || status === "local_runtime") return pill(label, "");
+    if (status === "never_fetched") return pill(label, "acc");
+    return pill(label, "warn");
+  }
+
+  function providerAuthLine(provider) {
+    const auth = (provider && provider.auth) || {};
+    if (!auth.type || auth.type === "none") {
+      return "No authentication configured (auth.type: none).";
+    }
+    let source = "no token source";
+    if (auth.source && auth.source.indexOf("env:") === 0) {
+      source = "environment variable " + (auth.token_env || auth.source.slice(4));
+    } else if (auth.source === "file") {
+      source = "file " + (auth.token_file || "(path not set)");
+    }
+    return "Bearer token — " + source + " — " + (auth.token_configured ? "configured" : "not configured");
+  }
+
+  function providerStatusText(provider) {
+    const parts = [];
+    if (provider.status_message) parts.push(provider.status_message);
+    if (provider.status === "ok" && provider.fetched_at) {
+      parts.push("Last fetched " + provider.fetched_at + (provider.age_text ? " (" + provider.age_text + ")" : ""));
+    } else if (provider.status !== "ok" && provider.status !== "never_fetched") {
+      if (provider.fetched_at) {
+        parts.push("Last good list fetched " + provider.fetched_at + (provider.age_text ? " (" + provider.age_text + ")" : ""));
+      } else if (provider.enabled) {
+        parts.push("No cached list yet.");
+      }
+      if (provider.last_attempt_at) parts.push("Last attempt " + provider.last_attempt_at);
+    }
+    return parts.join(" ");
+  }
+
+  function renderRemoteCatalogs(data) {
+    const rows = $("remoteRows");
+    const providersBox = $("remoteProviders");
+    const note = $("remoteNote");
+    if (!rows || !providersBox) return;
+    clear(rows);
+    clear(providersBox);
+    const remote = (data && data.remote_catalogs) || null;
+    const providers = (remote && remote.providers) || [];
+    const models = (remote && remote.models) || [];
+    const remoteEnabled = providers.some((p) => p.enabled);
+    const refreshBtn = $("refreshProviders");
+    if (refreshBtn) refreshBtn.disabled = !remoteEnabled || providersBusy;
+
+    if (remote && remote.config_error) {
+      providersBox.appendChild(el("div", "empty-state", "Provider configuration error: " + remote.config_error));
+    }
+    if (remote && remote.cache_error) {
+      providersBox.appendChild(el("div", "empty-state", remote.cache_error));
+    }
+    if (!providers.length) {
+      rows.appendChild(el("div", "empty-state",
+        "No remote catalog providers are configured. Local models above are unchanged; configure providers in Settings (console/data/providers.json)."));
+      if (note) {
+        note.textContent = "Remote catalog entries are informational: selecting one downloads nothing and the console keeps using the model named in console/data/runtime.json.";
+      }
+      return;
+    }
+
+    for (const provider of providers) {
+      const row = el("div", "provider-row");
+      const head = el("div", "provider-head");
+      head.appendChild(el("b", null, provider.label));
+      head.appendChild(providerStatusPill(provider.status));
+      head.appendChild(el("span", "small dim", provider.enabled ? "enabled" : "disabled"));
+      row.appendChild(head);
+      const detail = providerStatusText(provider);
+      if (detail) row.appendChild(el("div", "small dim", detail));
+      row.appendChild(el("div", "small dim", providerAuthLine(provider)));
+      providersBox.appendChild(row);
+    }
+
+    if (!models.length) {
+      rows.appendChild(el("div", "empty-state",
+        remoteEnabled
+          ? "No remote catalog entries cached yet — press Refresh catalogs."
+          : "No enabled remote catalog provider — no request is made."));
+    }
+    for (const model of models) {
+      const row = el("div", "li remote");
+      const mname = el("span", "mname");
+      mname.appendChild(el("b", null, model.name || model.id));
+      if (model.provider) mname.appendChild(el("span", "tag", model.provider));
+      row.appendChild(mname);
+      row.appendChild(el("span", "muted small", model.pipeline_tag || "—"));
+      row.appendChild(el("span", "fit", "Remote catalog — not fitted to this machine"));
+      row.appendChild(el("span", "muted small", "Not checked"));
+      row.appendChild(el("span", "muted small", "Not downloaded"));
+      const installBtn = el("button", "btn sm ghost", "Not installed");
+      installBtn.type = "button";
+      installBtn.disabled = true;
+      row.appendChild(installBtn);
+      rows.appendChild(row);
+    }
+    if (note) {
+      note.textContent = (remote && remote.notice) ||
+        "Remote catalog entries are informational: selecting one downloads nothing and the console keeps using the model named in console/data/runtime.json.";
+    }
+  }
+
+  async function refreshProviders(providerLabel) {
+    if (providersBusy) return;
+    providersBusy = true;
+    for (const id of ["refreshProviders", "refreshAllProviders"]) {
+      const btn = $(id);
+      if (btn) btn.disabled = true;
+    }
+    if ($("providersStatus") && currentRoute === "settings") {
+      $("providersStatus").textContent = "Refreshing " + (providerLabel || "enabled catalogs") + "…";
+    }
+    if ($("remoteNote") && currentRoute === "models") {
+      $("remoteNote").textContent = "Refreshing remote catalogs — reading the provider's read-only catalog…";
+    }
+    try {
+      const body = providerLabel ? { provider: providerLabel } : {};
+      const result = await apiPost("/api/providers/refresh", body);
+      providersData = result;
+      if (catalogData && result.remote_catalogs) {
+        catalogData.remote_catalogs = result.remote_catalogs;
+      }
+      if (currentRoute === "models" && catalogData) renderRemoteCatalogs(catalogData);
+      if (currentRoute === "settings") renderSettings(result);
+      if ($("providersStatus") && currentRoute === "settings") {
+        const refreshed = result.refreshed || [];
+        if (!refreshed.length) {
+          $("providersStatus").textContent = result.message || "No enabled remote catalog providers — no request was made.";
+        } else {
+          const okCount = refreshed.filter((item) => item.status === "ok").length;
+          $("providersStatus").textContent = "Refreshed " + refreshed.length + " provider" +
+            (refreshed.length === 1 ? "" : "s") + " — " + okCount + " ok, " +
+            (refreshed.length - okCount) + " with an error.";
+        }
+      }
+    } catch (error) {
+      const payload = error.payload || {};
+      const message = payload.error || error.message || "refresh failed";
+      if ($("remoteNote") && currentRoute === "models") {
+        $("remoteNote").textContent = "Refresh failed — " + message;
+      }
+      if ($("providersStatus") && currentRoute === "settings") {
+        $("providersStatus").textContent = "Refresh failed — " + message;
+      }
+    } finally {
+      providersBusy = false;
+      const refreshBtn = $("refreshProviders");
+      if (refreshBtn) {
+        refreshBtn.disabled = !(catalogData && catalogData.remote_catalogs &&
+          (catalogData.remote_catalogs.providers || []).some((p) => p.enabled));
+      }
+      const allBtn = $("refreshAllProviders");
+      if (allBtn) {
+        allBtn.disabled = !(providersData && (providersData.providers || []).some(
+          (p) => p.enabled && p.kind === "remote_catalog"
+        ));
+      }
+      const providerList = $("providersList");
+      if (providerList && currentRoute === "settings") {
+        for (const btn of providerList.querySelectorAll("button")) btn.disabled = false;
+      }
+    }
   }
 
   async function showModels() {
@@ -971,6 +1167,99 @@
     $("headroomPill").textContent = spec.headroom_gb + " GB";
     updateContextLabel();
     await fetchCatalog();
+    const remote = catalogData && catalogData.remote_catalogs;
+    if (remote && (remote.providers || []).some((p) => p.enabled)) {
+      // Fetch on demand in the background: the cached list is already shown.
+      refreshProviders().catch((error) => {
+        if ($("remoteNote")) $("remoteNote").textContent = "Refresh failed — " + error.message;
+      });
+    }
+  }
+
+  function renderSettings(data) {
+    const list = $("providersList");
+    const note = $("providersNote");
+    const statusLine = $("providersStatus");
+    if (!list) return;
+    clear(list);
+    const providers = (data && data.providers) || [];
+    const errors = (data && data.config_errors) || [];
+    if (data && data.config_error) {
+      list.appendChild(el("div", "empty-state", "Provider configuration error: " + data.config_error));
+    }
+    if (data && data.cache_error) {
+      list.appendChild(el("div", "empty-state", data.cache_error));
+    }
+    for (const problem of errors) {
+      list.appendChild(el("div", "empty-state", "Skipped provider entry — " + problem));
+    }
+    if (!providers.length) {
+      list.appendChild(el("div", "empty-state",
+        "No providers are configured. Copy console/providers.example.json to the git-ignored console/data/providers.json, set your own label and base URL, and enable a provider there — every provider ships disabled."));
+    }
+    for (const provider of providers) {
+      const row = el("div", "provider-row");
+      const head = el("div", "provider-head");
+      head.appendChild(el("b", null, provider.label));
+      head.appendChild(providerStatusPill(provider.status));
+      head.appendChild(el("span", "tag", provider.kind === "remote_catalog" ? "REMOTE CATALOG" : "LOCAL RUNTIME"));
+      head.appendChild(el("span", "small dim", provider.enabled ? "enabled" : "disabled"));
+      if (provider.enabled && provider.kind === "remote_catalog") {
+        const btn = el("button", "btn sm ghost", "Refresh");
+        btn.type = "button";
+        btn.disabled = providersBusy;
+        btn.addEventListener("click", () => {
+          refreshProviders(provider.label).catch(() => {});
+        });
+        head.appendChild(btn);
+      }
+      row.appendChild(head);
+      const kv = el("div", "kv tight");
+      kvRows(kv, [
+        ["Base URL", [provider.base_url || "—"]],
+        ["Models path", [
+          provider.kind === "remote_catalog"
+            ? (provider.models_path || "/v1/models")
+            : "local runtime — not fetched over the network",
+        ]],
+        ["Authentication", [providerAuthLine(provider)]],
+        ["Status", [provider.status_message || "—"]],
+        ["Cached models", [
+          provider.kind === "remote_catalog" && provider.enabled
+            ? (provider.model_count
+              ? provider.model_count + " cached" + (provider.fetched_at ? " · fetched " + provider.fetched_at : "")
+              : "none cached yet")
+            : "—",
+        ]],
+      ]);
+      row.appendChild(kv);
+      list.appendChild(row);
+    }
+    if (note) note.textContent = (data && data.notice) || "";
+    const anyEnabled = providers.some((p) => p.enabled && p.kind === "remote_catalog");
+    const allBtn = $("refreshAllProviders");
+    if (allBtn) allBtn.disabled = !anyEnabled || providersBusy;
+    if (statusLine) {
+      const enabledCount = providers.filter((p) => p.enabled).length;
+      statusLine.textContent = providers.length
+        ? providers.length + " provider" + (providers.length === 1 ? "" : "s") + " configured · " +
+          enabledCount + " enabled · " +
+          (anyEnabled ? "remote catalogs refresh on demand" : "no outbound request is made")
+        : "No providers configured — no outbound request is made.";
+    }
+  }
+
+  async function showSettings() {
+    const data = await api("/api/providers");
+    providersData = data;
+    if (data.mode) appMode = data.mode;
+    setBanner(
+      "settings",
+      data,
+      "provider configuration read from the git-ignored console/data/providers.json; token values are never shown and never leave this machine except as a bearer header to the provider host."
+    );
+    renderSettings(data);
+    updateChrome("settings");
   }
 
   // ------------------------------------------------------------------ //
@@ -2813,6 +3102,7 @@
       else if (route === "documents") await showDocuments();
       else if (route === "benchmark") await showBenchmark();
       else if (route === "acceptance") await showAcceptance();
+      else if (route === "settings") await showSettings();
       updateChrome(route);
     } catch (error) {
       const target = {
@@ -2826,6 +3116,7 @@
         documents: "docsIndexResult",
         benchmark: "benchResults",
         acceptance: "acceptResults",
+        settings: "providersList",
       }[route];
       if (target) showScreenError(target, error);
     }
@@ -2934,6 +3225,17 @@
       runAcceptance().catch((error) => showScreenError("acceptResults", error));
     });
     $("acceptOpenDeploy").addEventListener("click", () => { location.hash = "#/deployment"; });
+
+    $("refreshProviders").addEventListener("click", () => {
+      refreshProviders().catch((error) => {
+        if ($("remoteNote")) $("remoteNote").textContent = "Refresh failed — " + error.message;
+      });
+    });
+    $("refreshAllProviders").addEventListener("click", () => {
+      refreshProviders().catch((error) => {
+        if ($("providersStatus")) $("providersStatus").textContent = "Refresh failed — " + error.message;
+      });
+    });
 
     window.addEventListener("hashchange", handleRoute);
   }

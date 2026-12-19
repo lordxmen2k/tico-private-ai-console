@@ -65,11 +65,12 @@ def main(argv: list[str] | None = None) -> int:
         prog="tico_console",
         description=(
             "Tico Private AI Console — local web console. "
-            "v0.5: live machine check, real local file verification against console/data, "
-            "keyed authentication of check and deployment records (HMAC-SHA256, not a "
-            "public signature), on-demand re-check of every pinned model file, "
-            "loopback-runtime chat, BM25 + phrase-boost document search with citation "
-            "enforcement, speed measurement and the three-question acceptance test "
+            "Live machine check, optional owner-configured model providers (disabled by "
+            "default; read-only HTTPS catalogs cached under console/data), real local file "
+            "verification against console/data, keyed authentication of check and deployment "
+            "records (HMAC-SHA256, not a public signature), on-demand re-check of every pinned "
+            "model file, loopback-runtime chat, BM25 + phrase-boost document search with "
+            "citation enforcement, speed measurement and the three-question acceptance test "
             "(all runtime features need console/data/runtime.json), and a labelled "
             "synthetic fixture when no local data directory exists."
         ),

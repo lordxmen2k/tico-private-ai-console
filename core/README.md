@@ -1,4 +1,4 @@
-# Tico Private AI Console — core (v0.6.2: honest runtime detection, container image with container-scope notice, keyed authentication, re-check, BM25 retrieval)
+# Tico Private AI Console — core (v0.7.0: owner-configured model providers, honest runtime detection, container image with container-scope notice, keyed authentication, re-check, BM25 retrieval)
 
 A Tico Internet LLC product · ticointernet.com
 
@@ -72,10 +72,33 @@ in console/data/runtime.json.` and no found/not-found claim is made. The shipped
 carry no placeholder runtime names. The sidebar footer shows the version reported by `/api/health`
 (`v0.6.2 · local data (console/data)`) instead of a hardcoded old label.
 
+v0.7.0 adds owner-configured model providers. Providers exist only in the git-ignored
+`console/data/providers.json`; the shipped package defines no provider and
+`console/providers.example.json` holds placeholders only, all disabled. Every provider is disabled
+by default, so a fresh installation makes **no outbound request** until the owner enables one.
+Each entry has an owner-chosen `label`, `kind` (`remote_catalog` or `local_runtime`), `base_url`,
+optional `models_path` and `timeout_s`, `auth` (`none`, or `bearer` with `token_env` or
+`token_file`) and `enabled`. An enabled `remote_catalog` provider is read with one read-only HTTPS
+`GET` (short timeout, proxies disabled, redirects refused, response size capped), cached with its
+fetch time in `console/data/provider-cache.json`, and shown on the Models page in a separate
+**Remote catalogs** section below the unchanged local list; remote rows are informational, mark
+that they are not fitted to this machine and that selecting one downloads nothing (chat and the
+runtime screens keep using the model in `console/data/runtime.json`). A failed refresh keeps the
+last good cached list and reports the provider state (unreachable, timeout, rate limited,
+authentication failed, malformed response, HTTP error, redirect refused, token missing). Bearer
+tokens are read at request time from the configured environment variable or file (environment
+wins when both are set), sent only to that provider's host as `Authorization: Bearer`, and never
+returned by the API, stored in the cache, logged or included in error messages (messages are
+redacted). The twelve-screen console adds **Settings — providers** (`#/settings`) showing provider
+state, auth source (never the token), cached list age and refresh controls. New routes:
+`GET /api/providers`, `POST /api/providers/refresh`; `/api/catalog` gains a cache-backed
+`remote_catalogs` section.
+
 ## Status
 
-- **Built and tested (v0.6.2):** 302 tests (on the win32 host 301 pass and one POSIX-only test is
-  skipped). All eleven screens from v0.3/v0.4 remain; v0.5 adds
+- **Built and tested (v0.7.0):** 360 tests (on the win32 host 359 pass and one POSIX-only test is
+  skipped). All twelve screens (eleven from v0.3/v0.4 plus Settings — providers from v0.7) remain;
+  v0.5 adds
   keyed authentication of check/deployment records + verify path + tamper detection (4, 6), the
   `--recheck` command with a deployment-record section (6), and BM25 + phrase-boost retrieval with
   configurable limits, the minimum-score no-support gate and UNGROUNDED marking (9, 11, 6). v0.5.3
@@ -86,18 +109,25 @@ carry no placeholder runtime names. The sidebar footer shows the version reporte
   detection and the container-only notice on the Machine check screen and in records. v0.6.2 adds
   honest runtime detection: unconfigured wording by default (no runtime claim) and owner-supplied
   `probe.json` entries reported by label, in the snapshot, UI and records; the sidebar footer shows
-  the version from `/api/health`. Every screen states its data source.
+  the version from `/api/health`. v0.7.0 adds owner-configured model providers (disabled by
+  default), read-only HTTPS catalog fetching with caching, runtime bearer tokens that are never
+  returned, the Models page remote-catalog section, and the Settings — providers screen. Every
+  screen states its data source.
 - **Not built:** public-key signatures (stdlib has no signing primitives; keyed HMAC-SHA256 only),
-  starting or stopping the runtime (you start it; the console only talks to it), model download,
-  fine-tuning (hand-off only), licence / entitlement gate, a scheduling daemon for re-checks (the
-  owner runs `--recheck` or their own scheduler does), a feed service, capacity scheduler. The
-  fixture mode shows placeholder content for those steps and labels it SAMPLE.
-- **No external network calls:** the server binds `127.0.0.1` unless `--host 0.0.0.0` is passed
-  for a container, answers GET/HEAD plus POST on the
-  six API POST routes, and sends `Content-Security-Policy: default-src 'self'; connect-src 'self'`
-  so the browser UI can only call the local server. Only `runtime.py` opens a network connection,
-  only to the loopback hosts, with proxies disabled and redirects refused; every other module is
-  guarded by a test to import no network client.
+  starting or stopping the runtime (you start it; the console only talks to it), model download
+  (remote catalog entries are informational only), fine-tuning (hand-off only), licence /
+  entitlement gate, a scheduling daemon for re-checks (the owner runs `--recheck` or their own
+  scheduler does), a feed service, capacity scheduler, provider account changes (the console only
+  makes read-only catalog GETs to the provider's own API). The fixture mode shows placeholder
+  content for those steps and labels it SAMPLE.
+- **No outbound request by default:** the server binds `127.0.0.1` unless `--host 0.0.0.0` is passed
+  for a container, answers GET/HEAD plus POST on the seven API POST routes, and sends
+  `Content-Security-Policy: default-src 'self'; connect-src 'self'` so the browser UI can only call
+  the local server. Two modules may open a connection: `runtime.py` only to loopback hosts, and
+  `providers.py` only to an owner-enabled remote catalog provider from `console/data/providers.json`
+  (HTTPS only, read-only GET, short timeout, proxies disabled, redirects refused, token read at
+  request time and never returned). With no provider enabled, no outbound request is made; every
+  other module is guarded by a test to import no network client.
 
 ## Run
 
@@ -124,7 +154,9 @@ It prints the URL and opens your default browser on `http://127.0.0.1:8788/`.
 The console does not load `.env` files; `console/.env.example` is a placeholder-only template for
 the shell or launcher (variables read: `TICO_CONSOLE_DATA_DIR`, `TICO_CONSOLE_RECORD_KEY`,
 `TICO_CONSOLE_SCOPE`, plus the inherited `PATH` / `PATHEXT` used only when
-`console/data/probe.json` is present).
+`console/data/probe.json` is present, and optionally a provider token variable named by
+`auth.token_env` in `console/data/providers.json`; the template shows
+`EXAMPLE_PROVIDER_TOKEN` as a placeholder).
 
 Stop it with Ctrl+C. By default it binds `127.0.0.1` only — it is not reachable from other
 machines. `--host 0.0.0.0` is an explicit container-only opt-in; the host side must still publish
@@ -143,6 +175,8 @@ console/data/
   feed.json          optional Home feed items ("optional feed file")
   runtime.json       optional runtime endpoint + model id (loopback only; default: none)
   probe.json         optional owner-supplied runtime-detection entries (label + executable)
+  providers.json     optional owner-configured model providers (every provider disabled by default)
+  provider-cache.json cached remote catalog lists + fetch times (written by provider refresh)
   record-key.txt     optional owner-held key for keyed authentication (HMAC-SHA256)
   docsearch.json     optional retrieval limits (top_k, bm25_k1, bm25_b, phrase_boost, min_score, chunk_chars, max_file_bytes, max_files)
   recheck.json       written by `--recheck`: run time and per-model result
@@ -252,6 +286,63 @@ Missing, unreadable, empty, oversized (> 64 KB), non-UTF-8, malformed, empty-lis
 entries all fall back to the unconfigured wording with a short reason — never a found/not-found
 claim. Names stay in the owner's data directory and are never part of the repository.
 
+### `providers.json` (optional — owner-configured model providers)
+
+The console ships no provider and makes **no outbound request** until an owner enables one.
+Providers are configured only in the git-ignored `console/data/providers.json`; copy
+`console/providers.example.json` (placeholders only, all disabled) as a starting point:
+
+```json
+{
+  "version": 1,
+  "providers": [
+    {
+      "label": "Example Remote Catalog",
+      "kind": "remote_catalog",
+      "base_url": "https://catalog.example.invalid",
+      "models_path": "/v1/models",
+      "timeout_s": 6,
+      "auth": { "type": "bearer", "token_env": "EXAMPLE_PROVIDER_TOKEN" },
+      "enabled": false
+    },
+    {
+      "label": "Example Local Runtime",
+      "kind": "local_runtime",
+      "base_url": "http://127.0.0.1:8788",
+      "auth": { "type": "none" },
+      "enabled": false
+    }
+  ]
+}
+```
+
+A top-level list of entries is also accepted. Per entry:
+
+| Field | Meaning |
+|---|---|
+| `label` | Owner-chosen name shown in the UI; must be unique. A duplicate later entry is skipped with a config error. |
+| `kind` | `remote_catalog` (fetched over HTTPS) or `local_runtime` (listed as a local provider; **no network request** is ever made for it — the local model list comes from `catalogue.json`). |
+| `base_url` | Required for `remote_catalog` and must be `https://` with no user-info, query or fragment. For `local_runtime` it may be empty, loopback `http://` (`127.0.0.1`, `::1`, `localhost`) or `https://`. |
+| `models_path` | Remote catalogs only, default `/v1/models`; must start with a single `/`, contain no scheme and stay on the provider host. |
+| `timeout_s` | Remote catalogs only, 1–20 s, default 6. Applied to the catalog fetch. |
+| `auth` | `{"type": "none"}` or bearer: `{"type": "bearer", "token_env": "NAME"}` or `{"type": "bearer", "token_file": "/absolute/path"}` (a relative `token_file` resolves inside the data directory; environment wins when both are set). Bearer requires at least one source. |
+| `enabled` | `true` or `false`; **default `false`**. Disabled providers are never fetched. |
+
+Invalid entries are skipped and listed in `config_errors`; one bad entry or a malformed file never
+breaks the Models page or the local model list. When an enabled remote provider is refreshed, the
+console sends **one read-only `GET`** to `<base_url><models_path>` (HTTPS only, proxies disabled,
+redirects refused, response limited to 2 MB and 200 models) with `Accept: application/json` and,
+when a token is configured, `Authorization: Bearer <token>`. The list is written to
+`console/data/provider-cache.json` with `fetched_at`; a failed refresh keeps the previous last-good
+list and fetch time and stores the error state (`unreachable`, `timeout`, `rate_limited`,
+`auth_error`, `malformed`, `http_error`, `redirect`, `token_missing`, `config_error`). The console
+works offline: `/api/catalog` serves the cache and the UI shows the list with its age. The token is
+read at request time, never cached, never returned in any payload or error message (messages are
+redacted), and is used only for read-only catalog requests to that provider's own API. Remote
+catalog entries are informational only — selecting one downloads nothing and the console keeps
+using the model named in `runtime.json`. No provider is created, changed or deleted on the provider
+account side.
+
 ### `catalogue.json`
 
 ```json
@@ -339,7 +430,7 @@ items. `pill` is one of `acc`, `warn`, `ok`.
    (HMAC-SHA256) when a record key is configured — not a public signature; anyone holding the key
    can produce a valid tag. Without a key it stays `UNAUTHENTICATED`.
 
-## The eleven screens
+## The twelve screens
 
 | # | Screen | Route | Data source shown on screen |
 |---|---|---|---|
@@ -354,6 +445,12 @@ items. `pill` is one of `acc`, `warn`, `ok`.
 | 9 | Document search — BM25 + phrase-boost retrieval with configured limits, no-support gate, citations and UNGROUNDED marking | `#/documents` | **Local data** index built from the folder you point at (or **synthetic fixture**) |
 | 10 | Speed measurement — 3-run fixed benchmark, real timings | `#/benchmark` | **Local data** measured timings from real requests (or **synthetic fixture**) |
 | 11 | Acceptance test — three questions, UNGROUNDED and no-support marking, recorded into the deployment record | `#/acceptance` | **Local data** recorded answers + timings (or **synthetic fixture**) |
+| 12 | Settings — providers — owner-configured providers, auth source (never the token), cached catalog age and refresh | `#/settings` | **Local data** `console/data/providers.json` + `provider-cache.json` (or **synthetic fixture** notice) |
+
+The Models screen also shows a **Remote catalogs** section below the local model list. It lists
+enabled remote providers with their state, cached list age and a **Refresh catalogs** button, and
+remote entries marked *Remote catalog — not fitted to this machine* with no install action; the
+**Local models** list above it is unchanged.
 
 Every screen has a data-source banner (LIVE PROBE / STATIC OPTIONS / REAL LOCAL DATA / SYNTHETIC
 FIXTURE) filled from the API payload; the topbar carries a persistent source chip and a runtime
@@ -500,10 +597,12 @@ measurements on the machine.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.6.2"}` |
+| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.7.0"}` |
 | `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "scope": <scope>, "data_source": "probe"}` — fresh probe each call; `machine.runtime_detection` is `{configured, status, reason, entries, message}` (unconfigured by default, owner entries from `console/data/probe.json` when supplied); `scope` is `{kind, label, in_container, reason, warning}` (`container` or `host`) |
 | `GET /api/needs` | needs + context spec + plan/client (`data_source: "local"` or `"fixture"`) |
-| `GET /api/catalog?need=&context=` | catalogue with fit against this machine (`data_source`, `mode`, `counts`, `models`) |
+| `GET /api/catalog?need=&context=` | catalogue with fit against this machine (`data_source`, `mode`, `counts`, `models`) plus `remote_catalogs` — a cache-backed view of enabled remote providers and their cached models (no network request; local `models` unchanged) |
+| `GET /api/providers` | configured providers with `label`, `kind`, `base_url`, `models_path`, `enabled`, `auth` (`type`, `source`, `token_env`, `token_file`, `token_configured`, `message` — never the token), `status` (`disabled`/`local_runtime`/`never_fetched`/`ok`/error states), `error`, `fetched_at`, `last_attempt_at`, `age_text`, `model_count`, `models` (enabled remote only), `status_message`; plus `config_error`, `config_errors`, `cache_error`, `outbound_enabled`, `notice`; fixture mode returns an empty provider list with a local-mode notice |
+| `POST /api/providers/refresh` | `{}` refreshes every enabled remote catalog provider; `{"provider": "<label>"}` refreshes one — returns the providers payload plus `remote_catalogs` and `refreshed` (`label`, `status`, `error`, `model_count`, `fetched_at`, `last_attempt_at`); unknown label → `404 unknown_provider`, disabled → `409 provider_disabled`, local runtime → `409 not_remote`, malformed provider field → `400 bad_request`, config error → `400 providers_config_error`, fixture mode → `409 fixture_mode` |
 | `GET /api/check-record?model=&context=[&file=]` | local: record computed from the actual file + `authentication` block (authenticated tag or UNAUTHENTICATED with reason); fixture: sample record + sample UNAUTHENTICATED block (404 unknown model) |
 | `GET /api/install?model=&need=&context=[&file=]` | local: file verification + steps; `awaiting_file` when no file given; fixture: sample install plan |
 | `GET /api/deployment?model=&need=&context=[&file=]` | local: record from verified state + recorded runtime results + `recheck` section + `authentication` block, or `blocked: true` with `blocked_reason` (and latest `recheck`); fixture: sample record + sample UNAUTHENTICATED block |
@@ -524,7 +623,7 @@ measurements on the machine.
 All `/api/*` responses are JSON (or `text/x-ndjson` for the two streaming POST routes),
 `Cache-Control: no-store`, with the same-origin CSP header. Every screen payload carries
 `data_source` (`probe` / `static` / `local` / `fixture`) and `data_source_label`; every payload
-also carries `mode` (`local` or `fixture`). In fixture mode the six POST routes answer with a
+also carries `mode` (`local` or `fixture`). In fixture mode the seven POST routes answer with a
 labelled fixture payload (`error_code: "fixture_mode"`, `configured: false`); unknown POST paths
 answer `404 {"error": "not_found"}`.
 
@@ -535,7 +634,22 @@ cd console/core
 python -m pytest -q
 ```
 
-**302 tests** (on the win32 host 301 pass and one POSIX-only test is skipped):
+**360 tests** (on the win32 host 359 pass and one POSIX-only test is skipped):
+
+- `test_providers.py` — provider config parsing (missing/empty/malformed/oversized file, invalid
+  entries skipped and reported, duplicate labels, HTTPS-only remote base URLs, loopback-only local
+  base URLs, models path and timeout validation, bearer env/file requirement, relative token file
+  resolution, disabled default); token resolution from environment and file (BOM, first non-empty
+  line, environment precedence, missing/empty errors, status never includes the token); redaction
+  of token values and bearer headers; fake-opener fetch tests (GET only, bearer header, short
+  timeout, list/dict response shapes, 401/403/429/5xx/3xx mapping, redirect refused, unreachable,
+  timeout, malformed JSON/shape, oversized response, read failure closes response, missing token
+  makes no request); real opener has redirect refusal and no proxy hooks; cache success/replace,
+  failure keeps last good list and fetch time, corrupted cache tolerated, token never in the cache;
+  public payloads never include the token; disabled provider makes no request; cache-backed
+  `remote_catalogs`; label validation for refresh; server `/api/providers`,
+  `/api/providers/refresh` and `/api/catalog` in local and fixture mode with the local model list
+  unchanged and no network on catalog reads.
 
 - `test_probe.py` / `test_assess.py` — pure parsers, generic hardware labels, live probe against
   this host, every readiness tier boundary, synthetic copy.
@@ -594,17 +708,21 @@ python -m pytest -q
   stream, documents stream, benchmark, acceptance, deployment, fixture mode, no runtime,
   non-loopback config, feature switch off, validation errors. A loopback `FakeRuntime`
   (`fake_runtime.py`) stands in for a real runtime — no external service is contacted.
-- `test_server.py` — every route in fixture mode, unknown-model 404s, CSP header, eleven screens +
+- `test_server.py` — every route in fixture mode, unknown-model 404s, CSP header, screens +
   source banners, traversal guard, HEAD, unknown POST rejected, fresh probe on each call.
 - `test_core_rules.py` — Apache-2.0 headers, stdlib-only imports, **no imports from `pro/`**, only
-  `runtime.py` may import a network client (and it must stay loopback-only: `LOOPBACK_HOSTS`,
-  `ProxyHandler({})`, `_RefuseRedirect`, `require_loopback`), no third-party vendor names in core
+  `runtime.py` may import a network client for loopback (and it must stay loopback-only:
+  `LOOPBACK_HOSTS`, `ProxyHandler({})`, `_RefuseRedirect`, `require_loopback`), and only
+  `providers.py` may import one for an owner-enabled remote catalog (HTTPS only, GET only,
+  `ProxyHandler({})`, `_RefuseRedirect`, bounded timeout, redaction, no shipped default URL or
+  token path); `providers.example.json` is placeholder-only, `.invalid` hosts and all disabled; no
+  third-party vendor names in core
   code/UI, no external URLs or `XMLHttpRequest`/`WebSocket` in `web/`, every `fetch(` call passes
   the `path` variable, fixture data isolated to `sample_data.py`, `--host 0.0.0.0` is an
   explicit opt-in, the web UI carries the container-scope banner copy and `probe_scope`, no
   placeholder runtime names in the package or web UI, the honest runtime-detection copy and
-  `runtimeDetectionText` in the UI, and the sidebar version coming from `/api/health` (no hardcoded
-  old version label).
+  `runtimeDetectionText` in the UI, the sidebar version coming from `/api/health` (no hardcoded
+  old version label), and every screen including Settings carries a data-source banner.
 
 `tests/container_smoke.py` is a runnable check (not collected by pytest): it creates a synthetic
 data directory in a temporary folder, starts `FakeRuntime` on `127.0.0.1`, starts the real server
@@ -642,18 +760,22 @@ console/
       recordauth.py      keyed authentication (HMAC-SHA256): key lookup, canonical JSON, apply/verify
       recheck.py         on-demand re-check of pinned files, recheck.json report, summary formatter
       docsearch.py       text-file chunking, local index, configurable BM25 + phrase-boost search, citations, RAG prompt
+      providers.py       owner-configured providers: config, runtime tokens, read-only HTTPS catalog fetch, cache, redaction
       runtime_jobs.py    chat, documents, benchmark, acceptance, deployment enrichment
       catalog.py         pure fit / fixture screen logic (steps 2–6 + Home)
       server.py          threaded localhost HTTP server: API + static + CSP, local/fixture routing
       __main__.py        `python -m tico_console` (+ `--recheck`, `--verify-record`)
     web/
-      index.html         all eleven screens (single-page, hash routes)
-      app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens
+      index.html         all twelve screens (single-page, hash routes)
+      app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens, providers/settings
       console.css        shared styles (same palette as ../../mockups)
-    tests/               pytest suite (302 tests) + container_smoke.py (loopback stub smoke check)
-    verification/        screen captures (v0.3 + v0.4 + v0.5) and run notes (incl. container scope)
+    tests/               pytest suite (360 tests) + container_smoke.py (loopback stub smoke check)
+    verification/        screen captures (v0.3 + v0.4 + v0.5) and run notes (incl. container scope, providers)
     pyproject.toml       metadata + pytest config (no runtime dependencies)
     LICENSE              Apache-2.0
+  providers.example.json  placeholder-only provider config template (all disabled; never a real token)
+  CHANGELOG.md           version history
+  .env.example         placeholder-only environment template (not loaded by the console)
   Dockerfile           container image: non-root user, data volume, Python slim base + pytest
   .dockerignore        excludes git, data, pro and verification images from the build context
   data/                ← git-ignored local data directory (never committed)

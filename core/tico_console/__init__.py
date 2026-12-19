@@ -19,8 +19,12 @@ otherwise every affected screen says "No runtime configured". When no local data
 directory is configured, the screens fall back to the synthetic fixture in
 ``sample_data.py`` and say so on every screen. Runtime detection is
 unconfigured by default: no runtime claim is made unless the owner supplies
-``console/data/probe.json`` with ``label`` + ``executable`` entries. See
+``console/data/probe.json`` with ``label`` + ``executable`` entries. Model
+providers are configured only in the git-ignored ``console/data/providers.json``:
+no provider is enabled by default, so no outbound request is made until an owner
+enables one; enabled remote catalogs are read-only HTTPS GETs cached under
+``console/data`` with bearer tokens read at runtime and never returned. See
 README.md in this folder.
 """
 
-__version__ = "0.6.2"
+__version__ = "0.7.0"

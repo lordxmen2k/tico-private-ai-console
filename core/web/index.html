@@ -26,6 +26,8 @@
       <a class="step" data-route="documents" href="#/documents"><span class="n">D</span>Document search</a>
       <a class="step" data-route="benchmark" href="#/benchmark"><span class="n">S</span>Speed measurement</a>
       <a class="step" data-route="acceptance" href="#/acceptance"><span class="n">A</span>Acceptance test</a>
+      <div class="label" style="margin-top:10px">Providers</div>
+      <a class="step" data-route="settings" href="#/settings"><span class="n">⚙</span>Settings — providers</a>
     </nav>
     <div class="sidefoot">
       <div class="mock" id="sideMode">reading data source…</div>
@@ -130,6 +132,7 @@
       </section>
 
       <section class="card grow list-card">
+        <div class="list-source"><span class="pill ok">LOCAL</span> <b>Local models</b> <span class="small dim">— local runtime catalogue from console/data/catalogue.json, verified against pins.json</span></div>
         <div class="th">
           <span>Model</span>
           <span>Size</span>
@@ -140,6 +143,16 @@
         </div>
         <div class="model-rows" id="modelRows"></div>
         <div class="list-note" id="fitNote">Fit is a planning estimate.</div>
+      </section>
+
+      <section class="card list-card remote-card" id="remoteCatalogCard">
+        <div class="list-head">
+          <div class="list-source"><span class="pill acc">REMOTE CATALOG</span> <b>Remote catalogs</b> <span class="small dim">— read-only provider lists from console/data/providers.json</span></div>
+          <button class="btn sm ghost" id="refreshProviders" type="button">Refresh catalogs</button>
+        </div>
+        <div id="remoteProviders"></div>
+        <div class="model-rows" id="remoteRows"></div>
+        <div class="list-note" id="remoteNote">Remote catalog entries are informational: selecting one downloads nothing and the console keeps using the model named in console/data/runtime.json.</div>
       </section>
 
       <div class="foot">
@@ -394,6 +407,26 @@
         <span class="muted small" id="acceptFoot">NOT RUN — no acceptance test has been run for this model.</span>
         <div class="btns">
           <button class="btn ghost" id="acceptOpenDeploy" type="button">Open deployment record</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Settings — model providers ================= -->
+    <section class="screen" data-screen="settings" hidden>
+      <div class="head">
+        <h2>Settings — model providers</h2>
+        <p class="lead">Providers are configured on this machine in the git-ignored <span class="mono">console/data/providers.json</span>. Every provider is disabled by default; nothing is requested until an owner enables one. Bearer tokens are read at run time from the configured environment variable or file and are never shown here.</p>
+      </div>
+      <div class="source-banner" id="bannerSettings"></div>
+      <section class="card grow">
+        <h3>Configured providers</h3>
+        <div id="providersList"><div class="empty-state">Reading provider configuration…</div></div>
+        <div class="list-note" id="providersNote"></div>
+      </section>
+      <div class="foot">
+        <span class="muted small" id="providersStatus">Provider configuration is read from console/data/providers.json.</span>
+        <div class="btns">
+          <button class="btn" id="refreshAllProviders" type="button">Refresh enabled catalogs</button>
         </div>
       </div>
     </section>

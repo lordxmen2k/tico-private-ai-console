@@ -5,9 +5,14 @@
 Serves the console screens and their JSON API on 127.0.0.1 only. Static files
 come from ``web/`` with a path-traversal guard. Every response carries a
 same-origin Content-Security-Policy so the browser UI cannot call out. The
-server itself makes no outbound calls: the only outbound socket it can open is
-to a loopback runtime configured in ``console/data/runtime.json`` (see
-``runtime.py``, which refuses any non-loopback host, proxy or redirect).
+server makes no outbound calls itself. Two modules can open a connection:
+``runtime.py`` only to a loopback runtime configured in
+``console/data/runtime.json`` (it refuses any non-loopback host, proxy or
+redirect), and ``providers.py`` only to an owner-enabled remote catalog
+provider from ``console/data/providers.json`` (read-only HTTPS GET, short
+timeout, proxies disabled, redirects refused, bearer token read at request
+time and never returned). With no provider enabled, no outbound request is
+made.
 
 Data source
 -----------
@@ -38,6 +43,8 @@ POST /api/benchmark        run the local 3-run speed measurement
 GET  /api/acceptance       acceptance-test readiness + last recorded result
 POST /api/acceptance       run the three-question acceptance test
 POST /api/verify-record    recompute a record's keyed authentication tag (HMAC-SHA256)
+GET  /api/providers        configured model providers (no token values, no network)
+POST /api/providers/refresh fetch an enabled provider's read-only catalog and cache it
 """
 
 from __future__ import annotations
@@ -48,8 +55,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (
-    __version__, catalog, localdata, product, recordauth, runtime, runtime_jobs,
-    sample_data,
+    __version__, catalog, localdata, product, providers, recordauth, runtime,
+    runtime_jobs, sample_data,
 )
 from .assess import assess
 from .probe import collect_machine, scope_from_machine
@@ -284,8 +291,34 @@ def create_server(
                     payload = localdata.catalogue_payload(
                         data_root, arg("need"), machine, arg("context")
                     )
+                    payload["remote_catalogs"] = providers.remote_catalog_payload(data_root)
                 else:
                     payload = catalog.catalogue(arg("need"), machine, arg("context"))
+                    payload["remote_catalogs"] = providers.empty_catalog_payload()
+                return self._json(200, payload)
+            if path == "/api/providers":
+                if local:
+                    payload = providers.providers_payload(data_root)
+                    payload["mode"] = mode
+                    payload["sample"] = False
+                    payload["data_source_label"] = product.SOURCE_LABELS["local"]
+                else:
+                    payload = {
+                        **catalog.fixture_fields(),
+                        "mode": "fixture",
+                        "providers_file": providers.PROVIDERS_FILE,
+                        "providers_file_present": False,
+                        "config_error": None,
+                        "config_errors": [],
+                        "cache_error": None,
+                        "providers": [],
+                        "enabled_count": 0,
+                        "outbound_enabled": False,
+                        "notice": (
+                            "Local mode required — the console is showing the synthetic fixture "
+                            "(console/data/catalogue.json is missing)."
+                        ),
+                    }
                 return self._json(200, payload)
             if path == "/api/check-record":
                 model_id = arg("model")
@@ -508,9 +541,46 @@ def create_server(
             routes = {
                 "/api/chat", "/api/documents/index", "/api/documents/ask",
                 "/api/benchmark", "/api/acceptance", "/api/verify-record",
+                "/api/providers/refresh",
             }
             if path not in routes:
                 return self._json(404, {"error": "not_found"})
+            if path == "/api/providers/refresh":
+                if not local:
+                    return self._json(409, {
+                        **catalog.fixture_fields(),
+                        "mode": "fixture",
+                        "ok": False,
+                        "error_code": "fixture_mode",
+                        "error": (
+                            "Local mode required — the console is showing the synthetic "
+                            "fixture (console/data/catalogue.json is missing)."
+                        ),
+                    })
+                label = body.get("provider")
+                if label is not None and (not isinstance(label, str) or not label.strip()):
+                    return self._json(400, {
+                        "ok": False,
+                        "error_code": "bad_request",
+                        "error": "The 'provider' field must be a provider label string when present.",
+                    })
+                try:
+                    result = providers.refresh_providers(
+                        data_root, label.strip() if isinstance(label, str) else None
+                    )
+                except OSError as error:
+                    return self._json(500, {
+                        "ok": False,
+                        "error_code": "storage_error",
+                        "error": f"Could not write the provider cache: {error}",
+                    })
+                if not result.get("ok"):
+                    code = result.get("error_code")
+                    status = 404 if code == "unknown_provider" else (
+                        400 if code == "providers_config_error" else 409
+                    )
+                    return self._json(status, result)
+                return self._json(200, result)
             if not local:
                 return self._json(409, _fixture_runtime_payload())
             try:

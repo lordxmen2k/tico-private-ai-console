@@ -9,8 +9,8 @@ choose to distribute.
 
 | Folder | Licence | Contents | Distributed publicly? |
 |---|---|---|---|
-| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: live machine probe + readiness with honest runtime detection (unconfigured unless `console/data/probe.json` is supplied), and the eleven-screen console (real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image with container-scope notice, labelled synthetic fixture fallback), tests | Yes |
-| [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional feed, optional `runtime.json`, optional `probe.json`, optional `record-key.txt`, optional `docsearch.json`, re-check report, results and documents folder. **Git-ignored — never committed.** | No |
+| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: live machine probe + readiness with honest runtime detection (unconfigured unless `console/data/probe.json` is supplied), owner-configured model providers (every provider disabled by default; read-only HTTPS catalog caching with runtime bearer tokens), and the twelve-screen console (real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image with container-scope notice, labelled synthetic fixture fallback), tests | Yes |
+| [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional feed, optional `runtime.json`, optional `probe.json`, optional `providers.json`, provider cache, optional `record-key.txt`, optional `docsearch.json`, re-check report, results and documents folder. **Git-ignored — never committed.** | No |
 | [`pro/`](pro/README.md) | **Proprietary commercial EULA** (`pro/LICENSE-EULA.md`) | Paid modules — verification feed client, scheduler/Ultra features, reports, licence gate, team console. **None built yet.** | No |
 
 ## The rule
@@ -20,7 +20,7 @@ A file is Apache-2.0 only when it carries `SPDX-License-Identifier: Apache-2.0`.
 Nothing in `pro/` may be copied into `core/` or into anything distributed publicly, and `core/`
 must stay runnable on its own.
 
-## Run v0.6 (all eleven screens)
+## Run v0.7 (all twelve screens)
 
 Needs Python 3.10+. No third-party packages, nothing to install.
 
@@ -40,20 +40,53 @@ python -m tico_console --recheck                 # re-verify every pinned model 
 python -m tico_console --verify-record FILE.json # recompute a record's HMAC-SHA256 tag
 ```
 
-Tests: `cd core` then `python -m pytest -q` (302 tests; 301 pass and one POSIX-only test is skipped on the win32 host).
+Tests: `cd core` then `python -m pytest -q` (360 tests; 359 pass and one POSIX-only test is skipped on the win32 host).
 
 ## Environment template (`.env.example`)
 
 The console does not load `.env` files; it reads its environment from the process that starts it.
-`console/.env.example` lists every variable the code reads — `TICO_CONSOLE_DATA_DIR`,
+`console/.env.example` lists every variable the core itself reads — `TICO_CONSOLE_DATA_DIR`,
 `TICO_CONSOLE_RECORD_KEY`, `TICO_CONSOLE_SCOPE`, plus the inherited `PATH` and `PATHEXT` used only
 by optional runtime detection — with defaults and one-line explanations, using placeholders only.
-Copy it to `console/.env` (git-ignored) and set the values in your shell or launcher. `.gitignore`
-keeps `.env`, `.env.*` (except `.env.example`), `record-key.txt` and the whole `console/data/`
-directory out of the repository. Local defaults written into the git-ignored data directory: a
-fresh owner-held key in `console/data/record-key.txt` (never printed or committed) and
-`console/data/docsearch.json` with the retrieval defaults; `console/data/probe.json` is
-deliberately absent so runtime detection stays unconfigured.
+A provider entry in `console/data/providers.json` may also name its own token environment variable
+(the template shows a placeholder `EXAMPLE_PROVIDER_TOKEN` for that). Copy it to `console/.env`
+(git-ignored) and set the values in your shell or launcher. `.gitignore` keeps `.env`, `.env.*`
+(except `.env.example`), `record-key.txt` and the whole `console/data/` directory out of the
+repository. Local defaults written into the git-ignored data directory: a fresh owner-held key in
+`console/data/record-key.txt` (never printed or committed) and `console/data/docsearch.json` with
+the retrieval defaults; `console/data/probe.json` is deliberately absent so runtime detection stays
+unconfigured, and `console/data/providers.json` is supplied only by the owner.
+
+## Model providers (v0.7)
+
+Providers are configured only in the git-ignored `console/data/providers.json`; the shipped code
+defines no provider and `console/providers.example.json` contains placeholders only, all disabled.
+Every provider ships **disabled**, so a fresh installation makes no outbound request until the owner
+enables one. Each entry has an owner-chosen `label`, a `kind` (`remote_catalog` or `local_runtime`),
+a `base_url`, optional `models_path` and `timeout_s` (1–20 s, default 6), an `auth` block (`none` or
+`bearer` with `token_env` or `token_file`) and `enabled`. A `remote_catalog` base URL must be
+`https://`; a `local_runtime` base URL must be loopback or HTTPS and is never fetched over the
+network (the local model list comes from `console/data/catalogue.json`).
+
+An enabled remote catalog is read with **one read-only `GET`** (HTTPS only, short timeout, proxies
+disabled, redirects refused, response size capped), cached with its fetch time in
+`console/data/provider-cache.json`, and shown on the Models page in a separate **Remote catalogs**
+section below the unchanged **Local models** list. Remote entries are informational — marked
+*Remote catalog — not fitted to this machine* with no install action — selecting one downloads
+nothing and chat, documents, benchmark and acceptance keep using the model named in
+`console/data/runtime.json`. Refresh happens on demand (opening the Models page and the Refresh
+button) and on the **Settings — providers** screen (`#/settings`). Unreachable, timed-out,
+rate-limited, badly authenticated, redirected or malformed responses show the provider state and
+keep the last good cached list; the Models page and local list keep working. The console works
+offline and shows the cached list with its age.
+
+Bearer tokens are read at request time from the configured environment variable or file
+(environment wins when both are set) and are sent only to that provider's own host as an
+`Authorization: Bearer` header. The API returns only whether a token is configured and its source
+(`env:<name>` or `file`); token values never appear in a response, log, cache, record, capture or
+error message (error messages are redacted). The Settings screen shows configuration state and
+never asks for or displays a token. The token is used only for read-only catalog GET requests to
+the provider's own API; the console creates, changes or deletes nothing on the provider account.
 
 ## Container image (v0.6)
 
@@ -110,14 +143,17 @@ scores below `min_score` gets **“No supporting passage was found”** and noth
 runtime. An answer citing no retrieved chunk (`[n]`) is marked **UNGROUNDED** on screen, in the
 acceptance record and in the deployment record.
 
-The console makes no external network calls. When a local runtime is configured, the optional
-`console/data/runtime.json` may point only at a loopback address (`127.0.0.1`, `::1`, `localhost`);
-any other host is refused before a connection is opened. Without `runtime.json` every runtime
-screen says “No runtime configured” and invents nothing. Screen 1 is the live read-only machine
-probe; screens 4 (check record), 5 (install verification) and 6 (deployment record) are computed
-from the actual file on disk and the expected-hash pins in `console/data/pins.json`; Home reads
-`console/data/feed.json` or shows an explicit “no feed configured” state; Chat, Document search,
-Speed measurement and the Acceptance test talk only to the configured loopback runtime and write
-results into the deployment record. Layout, schemas and how to supply real data are in
-[`core/README.md`](core/README.md). Product and licence design in
-`../services/PRODUCT-SUGGESTION.md` §5.
+The console makes no external network calls by default. When a local runtime is configured, the
+optional `console/data/runtime.json` may point only at a loopback address (`127.0.0.1`, `::1`,
+`localhost`); any other host is refused before a connection is opened. The only other outbound
+connection is an owner-enabled remote catalog provider in `console/data/providers.json` — a
+read-only HTTPS GET with proxies disabled, redirects refused and a short timeout. Without
+`runtime.json` every runtime screen says “No runtime configured” and invents nothing. Screen 1 is
+the live read-only machine probe; screens 4 (check record), 5 (install verification) and 6
+(deployment record) are computed from the actual file on disk and the expected-hash pins in
+`console/data/pins.json`; Home reads `console/data/feed.json` or shows an explicit “no feed
+configured” state; Chat, Document search, Speed measurement and the Acceptance test talk only to
+the configured loopback runtime and write results into the deployment record; Settings shows the
+owner-configured providers and cached catalog state. Layout, schemas and how to supply real data
+are in [`core/README.md`](core/README.md). Version history is in [`CHANGELOG.md`](CHANGELOG.md).
+Product and licence design in `../services/PRODUCT-SUGGESTION.md` §5.

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "providers": [
+    {
+      "label": "Example Remote Catalog",
+      "kind": "remote_catalog",
+      "base_url": "https://catalog.example.invalid",
+      "models_path": "/v1/models",
+      "timeout_s": 6,
+      "auth": {
+        "type": "bearer",
+        "token_env": "EXAMPLE_PROVIDER_TOKEN"
+      },
+      "enabled": false
+    },
+    {
+      "label": "Example Local Runtime",
+      "kind": "local_runtime",
+      "base_url": "http://127.0.0.1:8788",
+      "auth": {
+        "type": "none"
+      },
+      "enabled": false
+    }
+  ]
+}

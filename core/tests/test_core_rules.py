@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
 import sys
 from pathlib import Path
@@ -86,6 +87,7 @@ def test_core_imports_stdlib_only():
 
 
 NETWORK_MODULE = "runtime.py"
+PROVIDERS_MODULE = "providers.py"
 
 
 def test_core_has_no_network_client_code():
@@ -93,7 +95,7 @@ def test_core_has_no_network_client_code():
         source = path.read_text(encoding="utf-8")
         for token in ("urlopen(", "urlretrieve(", "socket.socket(", "create_connection("):
             assert token not in source, f"{path} contains {token}"
-        if path.name == NETWORK_MODULE:
+        if path.name in (NETWORK_MODULE, PROVIDERS_MODULE):
             continue
         for name in _imports(path):
             assert name not in FORBIDDEN_NET_IMPORTS, f"{path} imports {name}"
@@ -107,7 +109,7 @@ def test_core_has_no_network_client_code():
 
 
 def test_only_runtime_module_talks_to_the_loopback_runtime():
-    """runtime.py is the one module allowed a network client, and it is loopback-only."""
+    """runtime.py is loopback-only; only providers.py may call an owner-enabled remote host."""
     runtime_path = PACKAGE / NETWORK_MODULE
     runtime_source = runtime_path.read_text(encoding="utf-8")
     runtime_imports = _imports(runtime_path)
@@ -118,14 +120,67 @@ def test_only_runtime_module_talks_to_the_loopback_runtime():
     assert "ProxyHandler({})" in runtime_source
     assert "_RefuseRedirect" in runtime_source
     assert "require_loopback(url)" in runtime_source
-    # No other module may import any network client.
+    # No other module may import any network client, except the providers module
+    # which is guarded separately below.
     for path in _py_files(PACKAGE):
-        if path.name == NETWORK_MODULE:
+        if path.name in (NETWORK_MODULE, PROVIDERS_MODULE):
             continue
         imported = _imports(path)
         assert not any(name.startswith("urllib") and name != "urllib.parse" for name in imported), path
         assert "http.client" not in imported, path
         assert "socket" not in imported, path
+
+
+def test_providers_module_is_https_get_only_with_redaction_and_no_proxy():
+    """providers.py is the only remote client: HTTPS GET, no proxy, no redirect, redacted."""
+    path = PACKAGE / PROVIDERS_MODULE
+    source = path.read_text(encoding="utf-8")
+    imported = _imports(path)
+    assert "urllib.request" in imported and "urllib.error" in imported
+    assert imported & {"socket", "http.client", "ssl", "requests", "httpx"} == set(), imported
+    assert not any(name.startswith("urllib") and name not in ("urllib.request", "urllib.error", "urllib.parse")
+                   for name in imported), imported
+    assert "ProxyHandler({})" in source
+    assert "_RefuseRedirect" in source
+    assert "timeout=timeout_s" in source
+    assert 'method="GET"' in source
+    assert re.search(r"method\s*=\s*[\"'](POST|PUT|PATCH|DELETE)", source) is None
+    assert 'if final_parts.scheme != "https":' in source
+    assert 'if parts.scheme != "https":' in source
+    assert "MIN_TIMEOUT_S" in source and "MAX_TIMEOUT_S" in source
+    assert "def redact(" in source and "REDACTED" in source
+    assert "Authorization" in source and "Bearer " in source
+    assert "print(" not in source
+    assert "logging" not in imported
+    # No shipped default provider URL, no personal token path in the package.
+    assert re.search(r"https://[A-Za-z0-9.-]+\.(com|org|net|io)/", source) is None
+    assert "HF_" + "Token" not in source
+    assert "providers.json" in source and "provider-cache.json" in source
+
+
+def test_providers_example_is_placeholder_only_and_disabled():
+    example = CORE.parent / "providers.example.json"
+    text = example.read_text(encoding="utf-8")
+    doc = json.loads(text)
+    entries = doc["providers"]
+    assert entries
+    assert all(entry["enabled"] is False for entry in entries)
+    for entry in entries:
+        base = entry["base_url"]
+        assert base.startswith("https://") or base.startswith("http://127.0.0.1")
+        if base.startswith("https://"):
+            assert base.endswith(".invalid"), base
+        auth = entry.get("auth") or {}
+        assert "token_file" not in auth
+        assert "token_env" in auth or auth.get("type") == "none"
+    assert "EXAMPLE_PROVIDER_TOKEN" in text
+    assert re.search(r"sk-[A-Za-z0-9]{8,}|\bhf_[A-Za-z0-9]{8,}|Bearer\s+[A-Za-z0-9]{10,}", text) is None
+    assert "G:\\\\" not in text and "C:\\\\" not in text
+    # The example is the only committed provider config; the real one is git-ignored.
+    gitignore = (CORE.parent / ".gitignore").read_text(encoding="utf-8")
+    assert "data/" in gitignore
+    for name in ("providers.json", "provider-cache.json"):
+        assert name in (PACKAGE / PROVIDERS_MODULE).read_text(encoding="utf-8")
 
 
 def test_core_has_no_third_party_vendor_names():
@@ -189,28 +244,35 @@ def test_web_ui_states_data_source_on_every_screen():
     index = (WEB / "index.html").read_text(encoding="utf-8")
     routes = (
         "check", "need", "models", "check-record", "install", "deployment", "home",
-        "chat", "documents", "benchmark", "acceptance",
+        "chat", "documents", "benchmark", "acceptance", "settings",
     )
     for route in routes:
         assert f'data-screen="{route}"' in index, route
     for banner in ("bannerCheck", "bannerNeed", "bannerModels", "bannerRecord",
                    "bannerInstall", "bannerDeployment", "bannerHome",
-                   "bannerChat", "bannerDocs", "bannerBench", "bannerAccept"):
+                   "bannerChat", "bannerDocs", "bannerBench", "bannerAccept",
+                   "bannerSettings"):
         assert f'id="{banner}"' in index, banner
     assert 'id="sourceChip"' in index
     assert 'id="runtimeChip"' in index
     assert 'id="installVerify"' in index and 'id="fileInput"' in index
+    assert 'id="remoteCatalogCard"' in index
+    assert 'id="refreshProviders"' in index and 'id="refreshAllProviders"' in index
+    assert 'id="providersList"' in index and 'id="providersStatus"' in index
+    assert 'data-route="settings"' in index
     assert "SAMPLE DATA" not in index  # banners are filled from the live payload
     for note in ("chatRuntimeNote", "docsRuntimeNote", "benchRuntimeNote", "acceptRuntimeNote"):
         assert f'id="{note}"' in index, note
     js = (WEB / "app.js").read_text(encoding="utf-8")
     for needle in ('"/api/needs"', '"/api/catalog?', '"/api/check-record?', '"/api/install?',
                    '"/api/deployment?', '"/api/feed?"', '"/api/runtime"', '"/api/chat',
-                   '"/api/documents', '"/api/benchmark', '"/api/acceptance'):
+                   '"/api/documents', '"/api/benchmark', '"/api/acceptance',
+                   '"/api/providers"', '"/api/providers/refresh"'):
         assert needle in js, needle
     for label in ("SYNTHETIC FIXTURE", "REAL LOCAL DATA", "LIVE PROBE", "STATIC OPTIONS",
-                  "No runtime configured"):
-        assert label in js, label
+                  "No runtime configured", "REMOTE CATALOG", "LIVE CATALOG", "NOT FETCHED",
+                  "AUTH FAILED", "REDIRECT REFUSED", "Remote catalogs"):
+        assert label in js or label in index, label
 
 
 def test_web_ui_keeps_docs_answer_summary_after_readiness_refresh():

@@ -387,3 +387,18 @@ a.step:hover{background:rgba(34,211,238,.06);color:var(--text)}
 .scope-banner{border:1px solid rgba(251,191,36,.65);background:var(--warn-soft);color:#fde68a;border-radius:9px;padding:9px 12px;font-size:12px;line-height:1.45;flex:none;margin-bottom:8px}
 .scope-banner b{color:var(--warn);letter-spacing:.05em}
 .note-box.scope-warning{margin-top:10px}
+
+/* ---------- v0.7.0: model providers + remote catalogs ---------- */
+.list-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);flex:none}
+.list-source{padding:10px 16px;font-size:12.5px;flex:none}
+.list-head .list-source{padding:0}
+.remote-card{flex:0 1 auto;max-height:40vh;margin-top:12px}
+#remoteProviders{overflow:auto;flex:none}
+#remoteRows{overflow:auto}
+.provider-row{display:flex;flex-direction:column;gap:6px;padding:9px 16px;border-bottom:1px solid var(--line);font-size:12.5px}
+.provider-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.provider-head .btn{margin-left:auto}
+#providersList{display:flex;flex-direction:column;overflow:auto;flex:1;min-height:0;border:1px solid var(--line);border-radius:10px;background:var(--panel-2)}
+#providersList .empty-state{padding:14px 16px;text-align:left}
+[data-screen="settings"] .card.grow{display:flex;flex-direction:column;overflow:auto}
+.li.remote{background:transparent}
