@@ -40,7 +40,7 @@ synthetic fixture in `sample_data.py` and is labelled a synthetic fixture.
 
 ## Status
 
-- **Built and tested (v0.5):** 238 tests. All eleven screens from v0.3/v0.4 remain; v0.5 adds
+- **Built and tested (v0.5.2):** 240 tests. All eleven screens from v0.3/v0.4 remain; v0.5 adds
   keyed authentication of check/deployment records + verify path + tamper detection (4, 6), the
   `--recheck` command with a deployment-record section (6), and BM25 + phrase-boost retrieval with
   configurable limits, the minimum-score no-support gate and UNGROUNDED marking (9, 11, 6). Every
@@ -289,10 +289,13 @@ memory only and is never written anywhere.
 ## Local runtime contract (Chat · Document search · Speed measurement · Acceptance test)
 
 - **Transport:** `POST {base_url}/v1/chat/completions` with `{"model": <runtime model>, "messages":
-  [...], "max_tokens": N, "stream": true}`. Server-Sent Events `data: {"choices":[{"delta":
-  {"content": "…"}}]}` are forwarded to the browser as NDJSON lines; a plain JSON completion is
-  accepted as a fallback. A `usage` object (`prompt_tokens`, `completion_tokens`, `total_tokens`)
-  is read when the runtime reports one; when it does not, no tokens/sec figure is shown.
+  [...], "max_tokens": N, "stream": true, "stream_options": {"include_usage": true}}`.
+  `include_usage` is sent because some chat-completions servers omit token usage from a streamed
+  answer unless asked. Server-Sent Events `data: {"choices":[{"delta": {"content": "…"}}]}` are
+  forwarded to the browser as NDJSON lines; a plain JSON completion is accepted as a fallback. A
+  `usage` object (`prompt_tokens`, `completion_tokens`, `total_tokens`) is read from the final
+  chunk or from a usage-only final chunk with an empty `choices` list; when the runtime reports
+  none, no tokens/sec figure is shown and the measurement label says "timings only".
 - **No retries, no telemetry, no API key.** A failed request is reported once and recorded. A
   redirect is refused. Proxies are disabled.
 - **Refusal order (all runtime jobs):** runtime configured → model verified → index present (docs
@@ -318,8 +321,10 @@ memory only and is never written anywhere.
   marked **UNGROUNDED** (amber notice) and the hint says so.
 - **Speed measurement** (`#/benchmark`): one fixed prompt, 3 runs, ≤ 64 tokens each. Decode t/s =
   completion tokens / (total time − time to first token); timings are measured with a monotonic
-  clock around real requests. A result is labelled “Measured on this machine” only after the run
-  completed; results are saved to `console/data/benchmark.json` per model.
+  clock around real requests. The request asks for usage in the stream; when the runtime still
+  reports no token counts, the result is labelled “timings only — the runtime did not report token
+  counts” and no tokens/sec figure is shown. A result is labelled “Measured on this machine” only
+  after the run completed; results are saved to `console/data/benchmark.json` per model.
 - **Acceptance test** (`#/acceptance`): exactly three questions (≤ 500 characters each). Each is
   asked once; answers, cited chunks, cited markers, `grounded`, timings and any error per question
   are recorded and saved to `console/data/acceptance.json`. An answer that cites no retrieved chunk
@@ -407,7 +412,7 @@ measurements on the machine.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.5.0"}` |
+| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.5.2"}` |
 | `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "data_source": "probe"}` — fresh probe each call |
 | `GET /api/needs` | needs + context spec + plan/client (`data_source: "local"` or `"fixture"`) |
 | `GET /api/catalog?need=&context=` | catalogue with fit against this machine (`data_source`, `mode`, `counts`, `models`) |
@@ -442,7 +447,7 @@ cd console/core
 python -m pytest -q
 ```
 
-**238 tests**:
+**240 tests**:
 
 - `test_probe.py` / `test_assess.py` — pure parsers, generic hardware labels, live probe against
   this host, every readiness tier boundary, synthetic copy.
@@ -473,7 +478,8 @@ python -m pytest -q
   without sending it, deployment preserves grounded/no-support.
 - `test_runtime.py` — `runtime.json` loading (accept loopback, refuse every non-loopback host,
   user-info, query/fragment, bad scheme, bad timeout), the `RUNTIME_FEATURE` switch off, the
-  guard runs before any connection, SSE streaming deltas + usage, JSON fallback, missing usage,
+  guard runs before any connection, SSE streaming deltas + usage, `stream_options.include_usage`
+  requested, usage-only final chunk with empty `choices`, JSON fallback, missing usage,
   HTTP error body, redirect refused, in-stream error event, empty answer, connect timeout /
   connection refused (monkeypatched opener proves no socket is opened), usage normalisation.
 - `test_runtime_jobs.py` — docsearch chunking/index/skip reasons/search/citations/RAG prompt;
@@ -529,7 +535,7 @@ console/
       index.html         all eleven screens (single-page, hash routes)
       app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens
       console.css        shared styles (same palette as ../../mockups)
-    tests/               pytest suite (238 tests)
+    tests/               pytest suite (240 tests)
     verification/        screen captures (v0.3 + v0.4 + v0.5)
     pyproject.toml       metadata + pytest config (no runtime dependencies)
     LICENSE              Apache-2.0

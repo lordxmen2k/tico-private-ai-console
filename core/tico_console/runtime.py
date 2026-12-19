@@ -23,13 +23,22 @@ and ``/api/acceptance`` routes (and the matching screens in ``web/``).
 HTTP contract (loopback only)
 -----------------------------
 POST {base_url}/v1/chat/completions
-    Request:  {"model": "<id>", "messages": [...], "stream": true, "max_tokens": N}
+    Request:  {"model": "<id>", "messages": [...], "stream": true, "max_tokens": N,
+               "stream_options": {"include_usage": true}}
     Response: Server-Sent Events — ``data: {"choices":[{"delta":{"content":"..."}}]}``
               lines, an optional ``usage`` object (``prompt_tokens``,
-              ``completion_tokens``, ``total_tokens``) and ``data: [DONE]``.
-              A plain JSON answer with ``choices[0].message.content`` is
-              accepted as a fallback. No API key or other credential is sent.
+              ``completion_tokens``, ``total_tokens``) — on the final chunk or on a
+              usage-only chunk with an empty ``choices`` list, which is how
+              chat-completions servers answer ``stream_options.include_usage`` —
+              and ``data: [DONE]``. A plain JSON answer with
+              ``choices[0].message.content`` is accepted as a fallback. No API
+              key or other credential is sent.
 POST {base_url}/v1/chat/completions with ``"stream": false`` is never sent.
+
+``stream_options.include_usage`` is sent because some chat-completions servers
+omit token usage from a streamed answer unless the request asks for it; without
+it a real runtime reports no token counts and the speed measurement can only
+show timings, not tokens/sec.
 """
 
 from __future__ import annotations
@@ -304,6 +313,7 @@ def stream_completion(base_url: str, model: str, messages: list[dict],
         "messages": list(messages),
         "stream": True,
         "max_tokens": int(max_tokens),
+        "stream_options": {"include_usage": True},
     }
     started = time.perf_counter()
     response = _post(url, payload, timeout_s)

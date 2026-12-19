@@ -166,7 +166,27 @@ def test_stream_completion_sse_measures_timings_and_usage(fake_runtime):
     assert request["body"]["stream"] is True
     assert request["body"]["max_tokens"] == 32
     assert request["body"]["messages"] == [{"role": "user", "content": "hello"}]
+    # Streaming servers omit usage unless asked; the request must ask for it.
+    assert request["body"]["stream_options"] == {"include_usage": True}
     assert "authorization" not in request["headers"]  # no credential is ever sent
+
+
+def test_stream_completion_reads_usage_only_final_chunk(fake_runtime):
+    # Compatible servers answer include_usage with a final chunk that has an
+    # empty choices list and only the usage object.
+    fake_runtime.usage_only_final = True
+    pieces = []
+    result = runtime.stream_completion(
+        fake_runtime.base_url, "local-runtime-model",
+        [{"role": "user", "content": "hello"}],
+        max_tokens=32, timeout_s=10, on_delta=pieces.append,
+    )
+    assert result["answer"] == DEFAULT_ANSWER
+    assert "".join(pieces) == DEFAULT_ANSWER
+    assert result["usage"] == DEFAULT_USAGE
+    assert result["finish_reason"] == "stop"
+    assert result["chunks"] >= 2
+    assert fake_runtime.requests[-1]["body"]["stream_options"] == {"include_usage": True}
 
 
 def test_stream_completion_json_fallback(fake_runtime):

@@ -366,6 +366,7 @@ def test_run_benchmark_measures_real_timings_and_saves(configured_data, fake_run
     assert body["model"] == "local-runtime-model"
     assert body["stream"] is True
     assert body["max_tokens"] == runtime_jobs.BENCH_MAX_TOKENS
+    assert body["stream_options"] == {"include_usage": True}
 
 
 def test_run_benchmark_without_runtime_refused_and_nothing_saved(tmp_path):

@@ -211,6 +211,13 @@ def test_web_ui_states_data_source_on_every_screen():
         assert label in js, label
 
 
+def test_web_ui_keeps_docs_answer_summary_after_readiness_refresh():
+    """The Documents result hint must survive the updateDocsAskState() call in finally."""
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert 'const resultHint = $("docsAskHint").textContent;' in js
+    assert 'if (resultHint) $("docsAskHint").textContent = resultHint;' in js
+
+
 def test_no_conflicting_console_data_in_data_dir_is_required():
     """The console must not ship a committed data directory."""
     data = CORE.parent / "data"

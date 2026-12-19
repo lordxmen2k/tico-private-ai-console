@@ -98,9 +98,11 @@ class _Handler(BaseHTTPRequestHandler):
                     chunk({"choices": [{"delta": {"content": piece}}]})
                     time.sleep(state.sleep_s)
             final = {"choices": [{"delta": {}, "finish_reason": "stop"}]}
-            if state.usage is not None:
+            if state.usage is not None and not state.usage_only_final:
                 final["usage"] = state.usage
             chunk(final)
+            if state.usage is not None and state.usage_only_final:
+                chunk({"choices": [], "usage": state.usage})
             chunk("[DONE]")
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
@@ -112,10 +114,12 @@ class FakeRuntime:
     """Start ``FakeRuntime()``; call ``close()`` in teardown."""
 
     def __init__(self, *, answer: str = DEFAULT_ANSWER, usage=DEFAULT_USAGE,
-                 mode: str = "sse", sleep_s: float = 0.01, pieces: list[str] | None = None):
+                 mode: str = "sse", sleep_s: float = 0.01, pieces: list[str] | None = None,
+                 usage_only_final: bool = False):
         self.answer = answer
         self.usage = usage
         self.mode = mode
+        self.usage_only_final = usage_only_final
         self.sleep_s = sleep_s
         if pieces is None:
             words = answer.split(" ")

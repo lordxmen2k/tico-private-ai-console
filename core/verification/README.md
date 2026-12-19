@@ -51,13 +51,32 @@ value is shown in any capture.
 On 18 Dec 2026 a read-only discovery pass was made on the console host, looking for an inference
 runtime already installed or already listening on loopback, and for local model files already
 present. No inference process was running and no loopback port commonly used by local inference
-servers was listening, so **no real runtime was exercised** for this note. Nothing was started,
+servers was listening, so **no real runtime was exercised during this check**. Nothing was started,
 installed, downloaded or changed, and `console/data/runtime.json` was not created. The runtime
 screens therefore remain **stub/fixture-only** in every capture listed below.
 
 The identity of whatever runtimes or model files exist on the host, and the prompts, documents and
 results of any future real run, are deliberately kept out of this repository. A real run's
 screenshots, records and reports live only in the git-ignored `console/data/` directory.
+
+## Real-runtime smoke run (18 Dec 2026)
+
+Later on 18 Dec 2026, with the operator's go-ahead, one real inference server was started on the
+host, bound to `127.0.0.1` only, using a real local model file already on disk. The console was
+exercised end-to-end against it: chat, document ask, the three-run speed measurement and the
+three-question acceptance test. The run exposed two console defects the stub could not show: the
+console never asked the runtime to include token usage in its streamed response, so the real
+runtime reported no token counts and the speed measurement showed timings only; and the Documents
+screen's answered/failed summary hint was immediately overwritten by the readiness refresh. The
+runtime request now sends `stream_options: {"include_usage": true}` and reads a usage-only final
+chunk (empty `choices`, usage object), and the Documents hint keeps its result text; both are
+covered by tests. After the fixes the measured run reported token counts and a decode tokens/sec
+figure.
+
+The runtime identity, model name, prompts, documents, answers and all measured numbers from this
+run are deliberately kept out of the repository. Its logs, records and any screenshots live only in
+the git-ignored `console/data/real-run/` directory. No capture in this folder comes from the real
+run; every image below remains the stub, fixture or demo-data capture disclosed above.
 
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 

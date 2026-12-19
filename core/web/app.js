@@ -2223,7 +2223,9 @@
     } finally {
       docsBusy = false;
       btn.textContent = "Ask";
+      const resultHint = $("docsAskHint").textContent;
       updateDocsAskState();
+      if (resultHint) $("docsAskHint").textContent = resultHint;
     }
   }
 
