@@ -1,0 +1,65 @@
+# Verification captures
+
+These PNGs are screenshots of the console's own web UI, driven in a headless browser against the
+console server on `127.0.0.1` and a temporary copy of the git-ignored local data directory
+(`console/data`) containing synthetic demo data. They are UI-state evidence: they show what each
+screen **displays** in a given state. They are not benchmarks, not end-to-end product proofs, and
+not evidence of answer quality.
+
+## Stub-runtime disclosure (v04-05 through v04-09)
+
+**Captures `v04-05-chat-answer.png` through `v04-09-deployment-record.png` were taken against a
+loopback stub runtime** — the console's own test stand-in (`tests/fake_runtime.py`), serving on
+`127.0.0.1` on an ephemeral port and configured as `local-runtime-demo` in the temporary
+`runtime.json`.
+
+- The stub returns a fixed answer and a **synthetic usage report** (42 prompt / 12 completion /
+  54 total tokens) in a few milliseconds. Every token count, TTFT, total time and tokens/sec
+  figure in those five images is therefore **synthetic**.
+- The "Measured on this machine — decode ~378 t/s" label and the per-question timings in
+  `v04-07`, `v04-08` and `v04-09` are **not this machine's performance** and must not be read as
+  a benchmark of any model or hardware. They only prove that the screens display the measured
+  fields after a run completes.
+- **No real runtime has been exercised yet.** The console has been tested only against this stub
+  on loopback; real timings require a real runtime behind `console/data/runtime.json`.
+- Each of the five images now carries a visible banner along the bottom:
+  `STUB RUNTIME — synthetic timings; NOT this machine's measured performance`.
+
+## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
+
+The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic
+fixture (`sample_data.py`) or the synthetic demo data in the git-ignored `console/data`:
+demo catalogue, demo pins, demo feed and a synthetic `Local Demo 7B (synthetic)` model file. Model
+names, check records, hashes and timings shown there are demo content, not real model or vendor
+data. `v03-01-machine-check.png` is the only capture whose header facts come from the capture
+host's real read-only machine probe (shown with generic hardware labels).
+
+## Captures
+
+| File | What it shows | What it does not prove |
+|---|---|---|
+| `v03-01-machine-check.png` | Live read-only probe screen on the capture host: generic OS/CPU/GPU/disk labels, real core count / VRAM / disk free, readiness verdict. | Anything about model speed or a real deployment; it is a probe snapshot. |
+| `v03-02-need.png` | "What you need" screen with a need selected (static product copy). | Any plan, price or client data (none configured locally). |
+| `v03-03-models.png` | Model chooser with fit estimate against the live probe, using the demo catalogue. | Real model availability or real fit for any real model file. |
+| `v03-04-check-record.png` | Check record for `local-demo-7b` computed from the demo file on disk against the demo pin. | Any real model's licence, size or verification. |
+| `v03-05-install.png` | Install & wire screen with the demo file verified against its demo pin; nothing downloaded. | That any model was downloaded or installed. |
+| `v03-06-deployment-record.png` | v0.3 unsigned local deployment record (before runtime wiring; measured "Not measured", acceptance "not run"). | Any measurement or acceptance result. |
+| `v03-07-home-feed.png` | Home & feed with the demo feed item from `console/data/feed.json`. | A live feed service (none exists). |
+| `v03-08-home-no-feed.png` | Home & feed with the explicit "No feed configured" empty state. | Feed behavior for any real feed. |
+| `v03-09-install-refused.png` | Install screen refusing a pointed file whose hash/pin did not match (demo data). | Real tamper detection against a real model's pin. |
+| `v04-01-chat-no-runtime.png` | Chat screen with no `runtime.json`: "No runtime configured" chip and note, input and Send disabled. | That a runtime was absent on any other machine; it is the unconfigured state. |
+| `v04-02-documents-no-runtime.png` | Document search with no runtime: local index of the demo `docs` folder (3 files / 4 chunks indexed, 3 skipped with reasons); Ask disabled with the notice. | Retrieval quality or that any question was answered. |
+| `v04-03-benchmark-no-runtime.png` | Speed measurement with no runtime: Run disabled, "Not measured" state. | Any timing. |
+| `v04-04-acceptance-no-runtime.png` | Acceptance test with no runtime: readiness ticks (runtime ✕, model ✓, index ✓), Run disabled, `NOT RUN`. | Any acceptance result. |
+| `v04-05-chat-answer.png` | Chat answer **streamed from the loopback stub runtime**; verified model record tied to the chat (demo file SHA-256); **banner: stub runtime, synthetic timings**. | Any real model output, real timing, or real runtime compatibility. |
+| `v04-06-documents-ask.png` | Document search index, question and answer **from the stub runtime** with two chunk citations (file, lines, score, "cited in answer"); **banner: stub runtime, synthetic timings**. | Answer correctness, retrieval quality, or real timing. |
+| `v04-07-benchmark.png` | Speed-measurement layout after 3 runs against the **stub runtime**: per-run table, medians, token source; **banner: stub runtime, synthetic timings**. | **This machine's performance** — the ~378 t/s figures are synthetic stub output. |
+| `v04-08-acceptance.png` | Acceptance screen after 3 questions against the **stub runtime**: per-question answer, citations, synthetic timings, reviewer decision "not recorded"; **banner: stub runtime, synthetic timings**. | Correctness of answers or real timing; no reviewer decision was made. |
+| `v04-09-deployment-record.png` | Un-signed deployment record showing the stub-runtime measured label, indexed data line and recorded acceptance test; **banner: stub runtime, synthetic timings**. | That the record is signed or that the performance figures are real. |
+| `v04-10-non-loopback-refused.png` | Chat screen with `runtime.json` pointing at a non-loopback host (`192.168.1.10`): refused before any connection with `No runtime configured — Refused: …`; Send disabled. | That any host was contacted (none was). |
+
+## Not shown by any capture
+
+- Real runtime behavior, real model answers, real tokens/sec, start-up time, memory use, or
+  compatibility with any specific runtime implementation.
+- Signing, licence gating, a live feed, scheduled re-checks or downloads (none are built).
