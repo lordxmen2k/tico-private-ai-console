@@ -9,6 +9,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 CORE = Path(__file__).resolve().parents[1]
 PACKAGE = CORE / "tico_console"
 WEB = CORE / "web"
@@ -223,3 +225,15 @@ def test_no_conflicting_console_data_in_data_dir_is_required():
     data = CORE.parent / "data"
     if data.exists():
         assert (CORE.parent / ".gitignore").read_text(encoding="utf-8").find("data/") >= 0
+
+
+def test_cli_host_bind_is_an_explicit_container_opt_in():
+    """The server stays loopback-only unless 0.0.0.0 is chosen explicitly."""
+    from tico_console.__main__ import main
+
+    source = (PACKAGE / "__main__.py").read_text(encoding="utf-8")
+    assert 'choices=(HOST, "0.0.0.0")' in source
+    assert "create_server(port=args.port, host=args.host" in source
+    with pytest.raises(SystemExit) as caught:
+        main(["--host", "not-a-bind-address"])
+    assert caught.value.code == 2

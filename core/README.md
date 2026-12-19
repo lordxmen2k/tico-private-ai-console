@@ -1,4 +1,4 @@
-# Tico Private AI Console — core (v0.5: keyed authentication, re-check, BM25 retrieval)
+# Tico Private AI Console — core (v0.6: container image, keyed authentication, re-check, BM25 retrieval)
 
 A Tico Internet LLC product · ticointernet.com
 
@@ -38,21 +38,33 @@ public-key sense** (no signing key or certificate exists) and carries keyed auth
 record key is set. When no local data directory is configured, every screen falls back to the
 synthetic fixture in `sample_data.py` and is labelled a synthetic fixture.
 
+v0.6 adds an optional container image. `console/Dockerfile` and `console/.dockerignore` build a
+small image from the official `python:3.14-slim` base (the console itself is standard library
+only; pytest is installed at build time so the suite can run inside the container). The image
+runs the server as a non-root user (`uid 10001`), keeps `console/data` as a mounted volume
+(`/app/console/data`) so nothing is written into the repository, and is started with `--host
+0.0.0.0` inside the container while the published port is bound to the host loopback address
+`127.0.0.1` only. The runtime rule is unchanged: `runtime.py` still accepts loopback addresses
+only, so a runtime in another container is never reached.
+
 ## Status
 
-- **Built and tested (v0.5.3):** 243 tests. All eleven screens from v0.3/v0.4 remain; v0.5 adds
+- **Built and tested (v0.6.0):** 244 tests. All eleven screens from v0.3/v0.4 remain; v0.5 adds
   keyed authentication of check/deployment records + verify path + tamper detection (4, 6), the
   `--recheck` command with a deployment-record section (6), and BM25 + phrase-boost retrieval with
   configurable limits, the minimum-score no-support gate and UNGROUNDED marking (9, 11, 6). v0.5.3
   adds the marker-only state: an answer that cites a chunk but leaves fewer than three words of
   prose after `[n]` markers are removed is **marker only — no answer text** (amber, citations still
-  listed) and keeps the acceptance test INCOMPLETE. Every screen states its data source.
+  listed) and keeps the acceptance test INCOMPLETE. v0.6 adds the container image, the explicit
+  `--host 0.0.0.0` container opt-in and the in-container smoke script. Every screen states its
+  data source.
 - **Not built:** public-key signatures (stdlib has no signing primitives; keyed HMAC-SHA256 only),
   starting or stopping the runtime (you start it; the console only talks to it), model download,
   fine-tuning (hand-off only), licence / entitlement gate, a scheduling daemon for re-checks (the
   owner runs `--recheck` or their own scheduler does), a feed service, capacity scheduler. The
   fixture mode shows placeholder content for those steps and labels it SAMPLE.
-- **No external network calls:** the server binds `127.0.0.1`, answers GET/HEAD plus POST on the
+- **No external network calls:** the server binds `127.0.0.1` unless `--host 0.0.0.0` is passed
+  for a container, answers GET/HEAD plus POST on the
   six API POST routes, and sends `Content-Security-Policy: default-src 'self'; connect-src 'self'`
   so the browser UI can only call the local server. Only `runtime.py` opens a network connection,
   only to the loopback hosts, with proxies disabled and redirects refused; every other module is
@@ -72,6 +84,7 @@ It prints the URL and opens your default browser on `http://127.0.0.1:8788/`.
 | Flag | Meaning |
 |---|---|
 | `--port N` | Port on 127.0.0.1 (default 8788; `0` picks a free port) |
+| `--host ADDR` | Bind address: `127.0.0.1` (default) or `0.0.0.0` (container only — publish the port to the host loopback address `127.0.0.1`) |
 | `--data-dir PATH` | Local data directory (default `console/data`; also `$TICO_CONSOLE_DATA_DIR`) |
 | `--recheck` | Re-verify size and SHA-256 of every pinned model file, write `recheck.json` into the data directory, print a summary and exit (0 all match, 1 changed/missing, 2 no pins). No server is started. |
 | `--verify-record FILE` | Recompute the HMAC-SHA256 tag of a saved check/deployment record JSON file and report match/mismatch/unauthenticated (exit 0 match, 1 unauthenticated, 2 mismatch or unreadable). No server is started. |
@@ -79,7 +92,9 @@ It prints the URL and opens your default browser on `http://127.0.0.1:8788/`.
 | `--verbose` | Log every request |
 | `--version` | Print the version |
 
-Stop it with Ctrl+C. It binds `127.0.0.1` only — it is not reachable from other machines.
+Stop it with Ctrl+C. By default it binds `127.0.0.1` only — it is not reachable from other
+machines. `--host 0.0.0.0` is an explicit container-only opt-in; the host side must still publish
+the port on `127.0.0.1` only, and the runtime loopback rule is unchanged.
 
 ## Local data directory (never committed)
 
@@ -425,7 +440,7 @@ measurements on the machine.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.5.3"}` |
+| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.6.0"}` |
 | `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "data_source": "probe"}` — fresh probe each call |
 | `GET /api/needs` | needs + context spec + plan/client (`data_source: "local"` or `"fixture"`) |
 | `GET /api/catalog?need=&context=` | catalogue with fit against this machine (`data_source`, `mode`, `counts`, `models`) |
@@ -460,7 +475,7 @@ cd console/core
 python -m pytest -q
 ```
 
-**243 tests**:
+**244 tests**:
 
 - `test_probe.py` / `test_assess.py` — pure parsers, generic hardware labels, live probe against
   this host, every readiness tier boundary, synthetic copy.
@@ -511,7 +526,14 @@ python -m pytest -q
   `runtime.py` may import a network client (and it must stay loopback-only: `LOOPBACK_HOSTS`,
   `ProxyHandler({})`, `_RefuseRedirect`, `require_loopback`), no third-party vendor names in core
   code/UI, no external URLs or `XMLHttpRequest`/`WebSocket` in `web/`, every `fetch(` call passes
-  the `path` variable, fixture data isolated to `sample_data.py`.
+  the `path` variable, fixture data isolated to `sample_data.py`, and `--host 0.0.0.0` is an
+  explicit opt-in.
+
+`tests/container_smoke.py` is a runnable check (not collected by pytest): it creates a synthetic
+data directory in a temporary folder, starts `FakeRuntime` on `127.0.0.1`, starts the real server
+with `python -m tico_console` on `127.0.0.1` and drives the Chat, Document search, Speed
+measurement, Acceptance test and Deployment routes against the stub. It is what the container run
+uses to exercise the runtime screens without downloading a runtime or a model file.
 
 `verification/` holds captures of the screens driven in a headless browser against the local data
 directory: v0.3 — `v03-01-machine-check.png` … `v03-09-install-refused.png`; v0.4 — with **no
@@ -551,10 +573,12 @@ console/
       index.html         all eleven screens (single-page, hash routes)
       app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens
       console.css        shared styles (same palette as ../../mockups)
-    tests/               pytest suite (243 tests)
+    tests/               pytest suite (244 tests) + container_smoke.py (loopback stub smoke check)
     verification/        screen captures (v0.3 + v0.4 + v0.5)
     pyproject.toml       metadata + pytest config (no runtime dependencies)
     LICENSE              Apache-2.0
+  Dockerfile           container image: non-root user, data volume, Python slim base + pytest
+  .dockerignore        excludes git, data, pro and verification images from the build context
   data/                ← git-ignored local data directory (never committed)
   pro/                 ← proprietary paid modules — commercial EULA (../pro/README.md)
 ```

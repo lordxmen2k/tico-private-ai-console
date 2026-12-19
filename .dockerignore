@@ -1,0 +1,12 @@
+# Keep the build context to the core package, tests and web assets.
+.git
+data
+pro
+README.md
+core/.pytest_cache
+core/verification
+**/__pycache__
+**/*.pyc
+**/*.pyo
+Dockerfile
+.dockerignore

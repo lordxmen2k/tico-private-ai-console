@@ -79,6 +79,13 @@ def main(argv: list[str] | None = None) -> int:
         help=f"port on {HOST} (default {DEFAULT_PORT}; 0 picks a free port)",
     )
     parser.add_argument(
+        "--host", default=HOST, choices=(HOST, "0.0.0.0"),
+        help=(
+            f"bind address (default {HOST}). 0.0.0.0 is only for running inside "
+            "a container whose published port is bound to the host loopback address"
+        ),
+    )
+    parser.add_argument(
         "--data-dir", default=None,
         help="local data directory (default: console/data, or $TICO_CONSOLE_DATA_DIR)",
     )
@@ -108,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify_record:
         return _run_verify_record_command(data_dir, args.verify_record)
 
-    httpd = create_server(port=args.port, verbose=args.verbose, data_dir=data_dir)
+    httpd = create_server(port=args.port, host=args.host, verbose=args.verbose, data_dir=data_dir)
     host, port = httpd.server_address[0], httpd.server_address[1]
     url = f"http://{host}:{port}/"
     print(f"Tico Private AI Console {__version__}")

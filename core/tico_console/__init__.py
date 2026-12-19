@@ -20,4 +20,4 @@ directory is configured, the screens fall back to the synthetic fixture in
 ``sample_data.py`` and say so on every screen. See README.md in this folder.
 """
 
-__version__ = "0.5.3"
+__version__ = "0.6.0"

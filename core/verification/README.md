@@ -100,6 +100,29 @@ summary, and an acceptance run where one of three answers is marker-only. The re
 identities, prompts, answers and numbers remain only in the git-ignored `console/data/`
 directory and are not shown in any capture.
 
+## Container verification (19 Dec 2026)
+
+The console was packaged as a container image and run for real on the host. The image is built
+from the official `python:3.14-slim` base; the build needed the network to pull that base image
+and to install pytest at build time (the console itself is standard library only). The container
+runs as a non-root user (uid 10001), mounts a named volume at `/app/console/data` so nothing is
+written into the repository, and publishes its port to the host loopback address `127.0.0.1`
+only. The console answered on the published loopback port and reported version `0.6.0`.
+
+The full test suite ran inside the container: **244 tests passed**. A separate in-container smoke
+check (`tests/container_smoke.py`) created a synthetic data directory in a temporary folder,
+started the loopback test stub and the console server in the same container, and exercised the
+Chat, Document search, Speed measurement, Acceptance test and Deployment routes against the stub
+(12 checks passed, 8 loopback runtime calls). All answers, tokens, timings and scores in that
+check are the stub's synthetic values, not a real model's.
+
+A real runtime was not exercised inside the container and no runtime or model file was
+downloaded: a real runtime inside a container would need a runtime build for the container's
+operating system, which is not installed here. The loopback-only runtime rule is unchanged — the
+container does not reach a runtime in another container. No screenshots were added from this run;
+the captures in this folder remain the earlier stub, fixture and demo-data captures disclosed
+above.
+
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 
 The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic

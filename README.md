@@ -9,7 +9,7 @@ choose to distribute.
 
 | Folder | Licence | Contents | Distributed publicly? |
 |---|---|---|---|
-| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: live machine probe + readiness, and the eleven-screen console (v0.5: real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test; labelled synthetic fixture fallback), tests | Yes |
+| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) | The open-source core: live machine probe + readiness, and the eleven-screen console (v0.6: real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image; labelled synthetic fixture fallback), tests | Yes |
 | [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional feed, optional `runtime.json`, optional `record-key.txt`, optional `docsearch.json`, re-check report, results and documents folder. **Git-ignored — never committed.** | No |
 | [`pro/`](pro/README.md) | **Proprietary commercial EULA** (`pro/LICENSE-EULA.md`) | Paid modules — verification feed client, scheduler/Ultra features, reports, licence gate, team console. **None built yet.** | No |
 
@@ -20,7 +20,7 @@ A file is Apache-2.0 only when it carries `SPDX-License-Identifier: Apache-2.0`.
 Nothing in `pro/` may be copied into `core/` or into anything distributed publicly, and `core/`
 must stay runnable on its own.
 
-## Run v0.5 (all eleven screens)
+## Run v0.6 (all eleven screens)
 
 Needs Python 3.10+. No third-party packages, nothing to install.
 
@@ -40,7 +40,25 @@ python -m tico_console --recheck                 # re-verify every pinned model 
 python -m tico_console --verify-record FILE.json # recompute a record's HMAC-SHA256 tag
 ```
 
-Tests: `cd core` then `python -m pytest -q` (243 pass).
+Tests: `cd core` then `python -m pytest -q` (244 pass).
+
+## Container image (v0.6)
+
+`Dockerfile` and `.dockerignore` in this folder build a small container image from the official
+`python:3.14-slim` base. The console itself is standard library only; pytest is installed at
+build time so the full suite can run inside the container. Build context is this folder.
+
+The image runs the server as the non-root `console` user (uid 10001), mounts a volume at
+`/app/console/data` (`TICO_CONSOLE_DATA_DIR`) so `console/data` is never written from inside the
+image, and listens on `0.0.0.0:8788` inside the container. Publish the port to the host loopback
+address only — `127.0.0.1:8788:8788` — then open `http://127.0.0.1:8788/`. The runtime loopback
+rule is unchanged: `runtime.json` must still point at a loopback address inside the container,
+so a runtime in another container is never reached.
+
+Inside the container (workdir `/app/console/core`) run the suite with `python -m pytest -q` and
+the runtime-screen smoke check with `python tests/container_smoke.py` — the smoke check uses a
+synthetic data directory and the loopback test stub in the same container; no real runtime or
+model file is downloaded.
 
 **Keyed authentication, not a public signature.** The standard library cannot make public
 signatures, so check records and deployment records carry keyed authentication (HMAC-SHA256) over
