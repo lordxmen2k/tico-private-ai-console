@@ -216,6 +216,48 @@ git-ignored `console/data/local-run/` (`v100-licence-licensed.png`,
 identifier appears in any payload, log, capture or record — the machine code carries salted hashes
 only. The unit suite in the worktree: **604 passed, 1 skipped** (605 tests).
 
+## v1.0.1 — runtime start/stop and read-only OS security updates (19 Dec 2026)
+
+Live checks on the worktree build (port 8791, same git-ignored `console/data`; a second temporary
+data directory on port 8792 for the start/stop run):
+
+- **Version and read-only state on 8791.** `GET /api/health` returned `version: "1.0.1"`. With no
+  `runtime-control.json` in the real data directory, `GET /api/runtime/control` reported the
+  configured loopback runtime as `running` (endpoint reachable), `configured: false`,
+  `can_start: false`, `can_stop: false`, manager "outside this console" and the note that no local
+  start action is configured; the payload contained no `command`, `args` or `cwd` key.
+  `POST /api/runtime/start` with a body naming another command/path/argument answered `409
+  not_configured` without echoing the body, and `POST /api/runtime/stop` answered `409 not_tracked`;
+  the running runtime stayed reachable and no `runtime-process.json` was created.
+- **Start/stop on the temporary instance (port 8792).** With a temporary data directory (copy of
+  the licence and catalogue, loopback `runtime.json` on an unused port and a `runtime-control.json`
+  whose start command is a harmless loopback child process that only sleeps), `GET
+  /api/runtime/control` showed `stopped`, `can_start: true`, `can_stop: false`. `POST
+  /api/runtime/start` with a body naming another command was answered `200` with a started PID and
+  the body ignored; the control payload then showed `running`, `can_stop: true`, the tracked PID
+  matching, and `runtime-process.json` existed with `pid` and `identity` and no command text.
+  `POST /api/runtime/stop` (again with a foreign body) answered `200`, `stopped: true`, `forced:
+  false`, `graceful_delivered: true` in about 1.1 s; the record was removed, the child process was
+  gone, the control payload showed `stopped`, and a second stop answered `409 not_tracked`.
+- **OS security updates on 8791.** `GET /api/machine` carried `os_updates` from the host's local
+  update cache: `state: "unavailable"`, `count: null`, the plain reason that no completed local
+  update scan was found, and the admin list and install commands as text (the install command is
+  multi-line). `GET /api/check-record` and `GET /api/deployment` carried the same `os_updates`
+  section. The watch's startup check ran the sixth check (`os_updates`, state unavailable, mapped
+  to UNAVAILABLE) and added the local notification `OS security updates — UNAVAILABLE`; the saved
+  result lists all six checks. Nothing was installed, no administrator rights were requested and
+  nothing was rebooted.
+- **Headless browser on 8791.** Home showed the **Local runtime — start / stop** card with
+  `RUNNING`, the endpoint state, "not started by this console — it is never stopped from here" and
+  no visible Start/Stop buttons; the Machine check showed the `OS security updates` block with the
+  `UNAVAILABLE` state, the reason and two admin command blocks; the watch panel listed the OS
+  security updates check; no page errors.
+
+Captures from this run (`v101-home.png`, `v101-machine-check.png`) contain real host facts and stay
+under the git-ignored `console/data/local-run/`; none are committed. The temporary data directory
+was deleted after the run. No real command output is committed: unit tests use synthetic text only.
+The unit suite in the worktree: **667 passed, 1 skipped** (668 tests).
+
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 
 The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic

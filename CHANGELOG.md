@@ -3,6 +3,39 @@
 All notable changes to Tico Private AI Console. Version numbers match
 `tico_console.__version__`, `/api/health` and `core/pyproject.toml`.
 
+## v1.0.1 — start/stop the runtime from the console; read-only OS security update check
+
+- **Start and stop the local model runtime.** The owner configures the start command in the
+  git-ignored `console/data/runtime-control.json` (`version`, optional `managed_by`, `start.command`,
+  `start.args`, `start.cwd`, `stop_timeout_s` 1–300, default 15). Home gains a **Local runtime —
+  start / stop** card (`GET /api/runtime/control`, `POST /api/runtime/start`,
+  `POST /api/runtime/stop`). The API never accepts a command, argument or path from the browser —
+  both POST bodies are ignored — and never returns the configured command. The console starts the
+  runtime with `shell=False`, records the PID and a process-identity token in
+  `console/data/runtime-process.json` and appends runtime output to
+  `console/data/runtime-process.log`. State is running/stopped from a loopback endpoint probe and
+  the identity-matched tracked process. Stop asks once (SIGTERM on POSIX, console break on win32),
+  waits `stop_timeout_s`, then forces termination; it stops **only** the process this console
+  started and refuses when the recorded PID now belongs to another process. When no start command
+  is configured (for example the runtime is a system service managed by customer IT) the card
+  shows the state and how it is managed and offers no buttons.
+- **OS security updates — check only, never install.** New module `osupdates.py` asks the host's
+  own package manager in simulation/cache-only mode (`apt-get -s`, `dnf`/`yum -C check-update
+  --security`, `zypper --no-refresh list-patches --category security`, or the local update cache on
+  Windows with `Online = $false`) and reports `pending` (`N security updates pending`, up to ten
+  package names), `none`, `unavailable` (`count: null` and a plain reason — never zero) or
+  `unsupported`. The exact administrator list and install commands are shown as text and recorded;
+  the console never runs them, never asks for admin rights and never reboots. The machine check
+  shows it, the watch gains a sixth check **OS security updates** (pending → WARNING, unavailable →
+  UNAVAILABLE, unsupported → OFF), and check and deployment records store it as evidence of the
+  machine's state at the time.
+- **Tests:** `test_osupdates.py` (synthetic parsers, fixed argv, every manager, unavailable paths,
+  Windows cache-only query, cache TTL, watch check) and `test_runtime_control.py` (config
+  validation, payload without command leak, start/stop state machine, refusals, forced-stop path,
+  server routes with a harmless loopback child process, fixture and unlicensed answers), plus new
+  guards in `test_core_rules.py`. 668 tests collected: 667 pass and one POSIX-only test is skipped
+  on win32.
+
 ## v1.0.0 — self-contained Enterprise package, security & model watch, offline licence
 
 - **One self-contained Enterprise package.** Version 1.x is one release line; every 1.x update is

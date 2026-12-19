@@ -64,9 +64,25 @@ def test_collect_machine_live_returns_a_real_snapshot():
     machine = probe.collect_machine()
     for key in (
         "captured_at", "hostname", "system", "supported", "os", "cpu",
-        "memory_gb", "gpus", "disks", "runtime_detection", "elevated",
+        "memory_gb", "gpus", "disks", "runtime_detection", "os_updates",
+        "elevated",
     ):
         assert key in machine, f"missing key {key}"
+
+    updates = machine["os_updates"]
+    assert set(updates) >= {
+        "supported", "state", "state_label", "count", "summary", "source",
+        "reason", "packages", "list_command", "install_command", "read_only",
+        "checked_at", "sample",
+    }
+    assert updates["state"] in ("pending", "none", "unavailable", "unsupported")
+    assert updates["read_only"] is True
+    assert updates["sample"] is False
+    if updates["state"] == "unavailable":
+        assert updates["count"] is None
+        assert updates["reason"]
+    else:
+        assert isinstance(updates["count"], int)
 
     assert machine["supported"] is True
     assert isinstance(machine["os"]["name"], str) and machine["os"]["name"]

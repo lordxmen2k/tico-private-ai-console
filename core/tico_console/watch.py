@@ -51,7 +51,7 @@ import threading
 import time
 
 from . import (
-    catalog, localdata, probe, product, providers, recheck, runtime,
+    catalog, localdata, osupdates, probe, product, providers, recheck, runtime,
     sample_data,
 )
 
@@ -76,9 +76,13 @@ STATE_LABELS = {
     "off": "OFF",
     "not_configured": "NOT CONFIGURED",
     "error": "ERROR",
+    "unavailable": "UNAVAILABLE",
 }
 
-CHECK_ORDER = ("integrity", "load_safety", "advisories", "source_status", "suggestions")
+CHECK_ORDER = (
+    "integrity", "load_safety", "advisories", "source_status", "suggestions",
+    "os_updates",
+)
 
 CHECK_TITLES = {
     "integrity": "Model file integrity",
@@ -86,6 +90,7 @@ CHECK_TITLES = {
     "advisories": "Runtime advisories",
     "source_status": "Model source status",
     "suggestions": "Model suggestions",
+    "os_updates": "OS security updates",
 }
 
 CHECK_IS = {
@@ -112,6 +117,10 @@ CHECK_IS = {
         "and lists newer entries whose size fits this machine's GPU memory, system "
         "RAM and free disk."
     ),
+    "os_updates": (
+        "Runs a read-only query of this machine's own package manager or local "
+        "update cache to count pending operating-system security updates."
+    ),
 }
 
 CHECK_IS_NOT = {
@@ -136,6 +145,11 @@ CHECK_IS_NOT = {
         "Not a download, not an install and not a recommendation — the console keeps "
         "using the model named in console/data/runtime.json. Sizes come from the "
         "catalog, not from a file on disk."
+    ),
+    "os_updates": (
+        "Not an install, not a full vulnerability scan and not a network fetch — the "
+        "console never installs updates, needs no admin rights and never reboots. The "
+        "exact admin commands to list and install updates are shown for you to run."
     ),
 }
 
@@ -1377,6 +1391,55 @@ def check_suggestions(data_dir: str, machine: dict | None,
     )
 
 
+def check_os_updates(data_dir: str | None, machine: dict | None = None, *,
+                     runner=None, which=None, platform_kind: str | None = None,
+                     refresh: bool = False) -> dict:
+    """Read-only OS security update count; pending counts appear as WARNING.
+
+    Uses the snapshot already carried by ``machine`` when present (the live
+    probe collects it), otherwise asks ``osupdates.collect_os_updates``. A
+    query that cannot be completed is UNAVAILABLE with a plain reason and
+    ``count: None`` — it is never reported as zero pending updates.
+    """
+    snapshot = None
+    if (runner is None and which is None and platform_kind is None
+            and isinstance(machine, dict) and isinstance(machine.get("os_updates"), dict)):
+        snapshot = osupdates.normalize_snapshot(machine["os_updates"])
+    if snapshot is None:
+        snapshot = osupdates.collect_os_updates(
+            platform_kind=platform_kind, runner=runner, which=which,
+            refresh=bool(refresh or runner is not None or which is not None),
+        )
+    snapshot = osupdates.normalize_snapshot(snapshot) or {
+        "state": osupdates.STATE_UNAVAILABLE,
+        "summary": "OS security updates could not be checked.",
+        "packages": [],
+        "list_command": None,
+        "install_command": None,
+    }
+    state_map = {
+        osupdates.STATE_PENDING: "warn",
+        osupdates.STATE_NONE: "ok",
+        osupdates.STATE_UNAVAILABLE: "unavailable",
+        osupdates.STATE_UNSUPPORTED: "off",
+    }
+    items: list[dict] = []
+    if snapshot.get("packages"):
+        items.append({"text": "Pending: " + ", ".join(snapshot["packages"][:10])})
+    if snapshot.get("list_command"):
+        items.append({"text": "List: " + snapshot["list_command"]})
+    if snapshot.get("install_command"):
+        items.append({"text": "Install: " + snapshot["install_command"]})
+    return _check(
+        "os_updates",
+        state_map.get(snapshot["state"], "unavailable"),
+        snapshot["summary"],
+        items,
+        CHECK_IS["os_updates"],
+        CHECK_IS_NOT["os_updates"],
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Result storage + run orchestration
 # --------------------------------------------------------------------------- #
@@ -1415,7 +1478,7 @@ def _build_notifications(checks: dict, previous: list, iso: str, label: str,
             previous_by_key[item["key"]] = item
     level_for = {
         "ok": "ok", "warn": "warn", "bad": "bad", "error": "error",
-        "not_configured": "info", "off": "info",
+        "not_configured": "info", "off": "info", "unavailable": "info",
     }
     notifications = []
     for key in CHECK_ORDER:
@@ -1504,12 +1567,14 @@ def run_watch(data_dir: str, machine: dict | None = None, *, trigger: str = "man
             data_dir, machine, models, runtime_cfg, new_sources,
             enabled_providers, providers_error, opener=opener, now=iso,
         )
+        os_updates_check = check_os_updates(data_dir, machine)
         checks = {
             "integrity": integrity,
             "load_safety": load_safety,
             "advisories": advisories,
             "source_status": source_status,
             "suggestions": suggestions,
+            "os_updates": os_updates_check,
         }
         network_on = bool(enabled_providers) and not providers_error
         network_message = NETWORK_MESSAGE_ON if network_on else NETWORK_MESSAGE_OFF
@@ -1614,11 +1679,12 @@ def sample_watch_payload() -> dict:
     for key in CHECK_ORDER:
         is_network = key in ("source_status", "suggestions")
         state = "off" if is_network else "not_configured"
-        summary = (
-            "SAMPLE — fixture mode; network checks are off and no provider is read."
-            if is_network else
-            "SAMPLE — fixture mode; no local file was read or checked."
-        )
+        if is_network:
+            summary = "SAMPLE — fixture mode; network checks are off and no provider is read."
+        elif key == "os_updates":
+            summary = "SAMPLE — fixture mode; no operating system update query was run."
+        else:
+            summary = "SAMPLE — fixture mode; no local file was read or checked."
         checks[key] = _check(
             key, state, summary, [], CHECK_IS[key], CHECK_IS_NOT[key],
             network=is_network,

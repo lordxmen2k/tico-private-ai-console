@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "managed_by": "Customer IT system service (optional note — shown when no local start action is configured)",
+  "start": {
+    "command": "your-runtime-executable",
+    "args": ["--host", "127.0.0.1", "--port", "11434"],
+    "cwd": "optional/working/directory"
+  },
+  "stop_timeout_s": 15
+}

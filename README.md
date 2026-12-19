@@ -1,4 +1,4 @@
-# Tico Private AI Console — Enterprise package (v1.0.0)
+# Tico Private AI Console — Enterprise package (v1.0.1)
 
 *A Tico Internet LLC product — ticointernet.com.*
 
@@ -16,8 +16,8 @@ API; every other screen and API route answers `403 unlicensed`.
 
 | Folder | Licence | Contents | Distributed |
 |---|---|---|---|
-| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) for source files carrying `SPDX-License-Identifier: Apache-2.0`; package terms in [`LICENSE-EULA.md`](LICENSE-EULA.md) | The console application: live machine probe + readiness with honest runtime detection (unconfigured unless `console/data/probe.json` is supplied), owner-configured model providers (every provider disabled by default; read-only HTTPS catalog caching with runtime bearer tokens), the twelve-screen console, the local **security & model watch** (scheduled check + **Check now**), real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), **offline machine-bound licence verification** (Ed25519, `console/data/licence.json`, licence page at `/licence`), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image with container-scope notice, labelled synthetic fixture fallback, tests | Yes — part of the single package |
-| [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional `runtime.json`, optional `probe.json`, optional `providers.json`, provider cache, optional `watch.json`, optional `advisories.json`, `watch-result.json`, optional `record-key.txt`, optional `docsearch.json`, `licence.json` (the signed licence for this machine), optional `volume-id` (fallback binding only), re-check report, results and documents folder. **Git-ignored — never committed.** | No |
+| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) for source files carrying `SPDX-License-Identifier: Apache-2.0`; package terms in [`LICENSE-EULA.md`](LICENSE-EULA.md) | The console application: live machine probe + readiness with honest runtime detection (unconfigured unless `console/data/probe.json` is supplied), owner-configured model providers (every provider disabled by default; read-only HTTPS catalog caching with runtime bearer tokens), the twelve-screen console, the local **security & model watch** (scheduled check + **Check now**), **start/stop of the local model runtime** from Home (owner-configured `console/data/runtime-control.json`; the API never takes a command from the browser and stops only the process it started), a **read-only OS security update check** (`N security updates pending` plus the exact admin commands; never installs, no admin rights, never reboots), real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), **offline machine-bound licence verification** (Ed25519, `console/data/licence.json`, licence page at `/licence`), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image with container-scope notice, labelled synthetic fixture fallback, tests | Yes — part of the single package |
+| [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional `runtime.json`, optional `runtime-control.json` (owner start/stop config), `runtime-process.json` + `runtime-process.log` (written when the console starts the runtime), optional `probe.json`, optional `providers.json`, provider cache, optional `watch.json`, optional `advisories.json`, `watch-result.json`, optional `record-key.txt`, optional `docsearch.json`, `licence.json` (the signed licence for this machine), optional `volume-id` (fallback binding only), re-check report, results and documents folder. **Git-ignored — never committed.** | No |
 | [`pro/`](pro/README.md) | **retired** | Documentation notes only, kept for history: disposition of the retired free-core/paid-modules split, plus a mirrored copy of the package licence. Holds no code and is not a separate distribution. | No |
 | [`LICENSE-EULA.md`](LICENSE-EULA.md) | **Enterprise package licence** | Terms for the package: one US$15,000 one-time licence covering the software and every 1.x update; a future 2.0 is separately licensed yearly. Offline machine-bound licence verification, no subscription for 1.x, no Tico server dependency, no call-home. | Yes |
 | [`LICENSING.md`](LICENSING.md) | Customer guide | How to read your machine code on the licence page, request and install `console/data/licence.json`, machine binding and tolerance, hardware changes and reissue, and the honest limits of an offline check. | Yes |
@@ -52,7 +52,7 @@ python -m tico_console --recheck                 # re-verify every pinned model 
 python -m tico_console --verify-record FILE.json # recompute a record's HMAC-SHA256 tag
 ```
 
-Tests: `cd core` then `python -m pytest -q` (605 tests; 604 pass and one POSIX-only test is skipped
+Tests: `cd core` then `python -m pytest -q` (668 tests; 667 pass and one POSIX-only test is skipped
 on the win32 host).
 
 ## Environment template (`.env.example`)
@@ -86,7 +86,7 @@ and what it is not**. Nothing is sent anywhere: no email, webhook or push, and n
   warning shown on Home; edits are re-read while waiting and apply without a restart. The scheduler
   starts with the CLI (`python -m tico_console`) only; the **Check now** button runs a check
   immediately in any mode (local data required). No separate daemon or service exists.
-- **The five checks.**
+- **The six checks.**
   1. **Model file integrity** — re-runs `recheck.run_recheck`: size and streamed SHA-256 of every
      pinned model file against `console/data/pins.json`. It is not a malware scan; it only tells
      you whether the bytes changed since the pin was recorded.
@@ -109,6 +109,10 @@ and what it is not**. Nothing is sent anywhere: no email, webhook or push, and n
      machine's GPU memory or system RAM and free disk, each with a plain reason. It is not a
      download, not an install and not a recommendation: nothing is downloaded and the console keeps
      using the model named in `console/data/runtime.json`.
+  6. **OS security updates** — a read-only query of the host's own package manager or local update
+     cache: `N security updates pending` is **WARNING**, none is **OK**, a query that cannot be
+     completed is **UNAVAILABLE** with a plain reason and `count: null` (never zero), an unsupported
+     operating system is **OFF**. It never installs, needs no admin rights and never reboots.
 - **Providers disabled → local checks only.** With no enabled remote catalog provider, checks 4 and
   5 report **OFF**, no network request is made, and the panel says network checks are off. An
   unreachable source or provider is reported as a check state and never breaks the page; the last
@@ -123,6 +127,35 @@ and what it is not**. Nothing is sent anywhere: no email, webhook or push, and n
   `high` / `critical` (shown as PROBLEM) or any other value (shown as WARNING), and `summary` /
   `fixed_in` are optional. Invalid entries are skipped and counted. Use your own advisory ids;
   the shipped files contain placeholders only.
+
+## Runtime start/stop and OS security updates (v1.0.1)
+
+Both additions stay local: the console never accepts a command from the browser and never installs
+anything.
+
+- **Start and stop the local runtime.** Home shows a **Local runtime — start / stop** card. The
+  owner configures the start command in the git-ignored `console/data/runtime-control.json`
+  (placeholder template: `console/runtime-control.example.json`):
+  `{"version": 1, "managed_by": "optional note", "start": {"command": "…", "args": ["…"], "cwd": "…"}, "stop_timeout_s": 15}`.
+  `GET /api/runtime/control` reports running/stopped state, the management note and eligibility;
+  `POST /api/runtime/start` and `POST /api/runtime/stop` act only on that owner file — their
+  request bodies are ignored and the configured command is never returned. The console starts the
+  runtime with `shell=False`, records the PID and a process-identity token in
+  `console/data/runtime-process.json` and appends runtime output to
+  `console/data/runtime-process.log`. Stop asks once, waits `stop_timeout_s` (1–300, default 15),
+  then forces termination; it **only** stops the process this console started and refuses a
+  process that was already running or whose PID now belongs to another process. With no start
+  command configured (for example a runtime managed by customer IT as a system service) the card
+  shows the state and how it is managed, with no Start/Stop buttons.
+- **OS security updates — check only, never install.** The machine check, the watch and the check
+  and deployment records show `N security updates pending` (up to ten package names) plus the
+  exact administrator commands to list and install them. The check is a read-only query of the
+  host's own package manager in simulation/cache-only mode (`apt-get -s`, `dnf`/`yum -C
+  check-update --security`, `zypper --no-refresh list-patches --category security`, or the local
+  update cache on Windows with `Online = $false`); the console never runs the install commands,
+  never asks for administrator rights and never reboots. When the query cannot be completed (no
+  supported manager, no completed local update scan, error, timeout or insufficient rights) it
+  says `UNAVAILABLE` with the reason and `count: null` — never zero.
 
 ## Licence check (v1.0.0)
 

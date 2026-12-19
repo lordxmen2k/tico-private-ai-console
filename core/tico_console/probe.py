@@ -30,6 +30,8 @@ import re
 import shutil
 import sys
 
+from . import osupdates
+
 GIB = 1024 ** 3
 MIB = 1024 ** 2
 
@@ -560,13 +562,20 @@ def collect_machine(data_dir: str | None = None) -> dict:
           "runtime_detection": {"configured": bool, "status", "reason",
                                 "entries": [{"label", "executable", "found"}],
                                 "message"},
+          "os_updates": {"supported", "state", "state_label", "count",
+                         "summary", "source", "reason", "packages",
+                         "list_command", "install_command", "read_only",
+                         "checked_at", "sample"},
           "elevated": bool,
           "scope": {"kind": "host" | "container", "label", "in_container",
                     "reason", "warning"}
         }
 
     ``data_dir`` is only read for the optional owner-supplied ``probe.json``.
-    With no file, no runtime claim is made.
+    With no file, no runtime claim is made. The OS security update state is a
+    read-only check from ``osupdates.py`` (no install, no admin rights, no
+    reboot, no network request); it says "unavailable" with a plain reason
+    rather than zero when the query cannot be completed.
     """
     kind = platform_kind()
     supported = kind in ("win", "linux")
@@ -611,6 +620,7 @@ def collect_machine(data_dir: str | None = None) -> dict:
         "gpus": gpus,
         "disks": disks,
         "runtime_detection": collect_runtime_detection(data_dir),
+        "os_updates": osupdates.collect_os_updates(platform_kind=kind),
         "elevated": bool(info.get("elevated")),
         "scope": detect_scope(),
     }

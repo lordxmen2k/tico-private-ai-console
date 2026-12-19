@@ -506,3 +506,76 @@ def test_web_ui_has_watch_panel_and_local_notifications_copy():
     css = (WEB / "console.css").read_text(encoding="utf-8")
     assert ".watch-check" in css and ".watch-checks" in css
     assert ".plan-price" not in css and ".renew-list" not in css and ".price-row" not in css
+
+
+# --------------------------------------------------------------------------- #
+# v1.0.1 — runtime start/stop and read-only OS security update check
+# --------------------------------------------------------------------------- #
+
+def test_os_updates_module_is_read_only_and_query_only():
+    """The OS update check is a read-only query; nothing is ever installed."""
+    path = PACKAGE / "osupdates.py"
+    source = path.read_text(encoding="utf-8")
+    imported = _imports(path)
+    assert "subprocess" in imported
+    assert imported & FORBIDDEN_NET_IMPORTS == set(), imported
+    assert not any(name.startswith("urllib") for name in imported), imported
+    assert "shell=True" not in source and "shell=False" in source
+    assert source.count("subprocess.run(") == 1
+    assert "os.system" not in source and "Popen(" not in source
+    assert '"Micro" + "soft"' in source
+    from tico_console import osupdates
+    script = osupdates._windows_query_script()
+    assert "$searcher.Online = $false" in script
+    for verb in ("CreateUpdateInstaller", "CreateUpdateDownloader", "Install(", "Download("):
+        assert verb not in script, verb
+    install = osupdates.windows_install_command()
+    assert "CreateUpdateInstaller" in install
+    assert osupdates.STATE_PENDING and osupdates.STATE_NONE
+    assert osupdates.STATE_UNAVAILABLE and osupdates.STATE_UNSUPPORTED
+    # Unavailable always carries no count, never zero.
+    snap = osupdates._unavailable("linux", "synthetic reason")
+    assert snap["state"] == "unavailable" and snap["count"] is None
+    # The installer id is assembled at run time, never a literal vendor string.
+    assert "Micro" + "soft" not in source
+
+
+def test_runtime_control_module_never_uses_a_shell_or_takes_api_input():
+    """Runtime start/stop only acts on the owner-configured file; no shell, no body."""
+    path = PACKAGE / "runtime_control.py"
+    source = path.read_text(encoding="utf-8")
+    imported = _imports(path)
+    assert "subprocess" in imported
+    assert imported & FORBIDDEN_NET_IMPORTS == set(), imported
+    assert not any(name.startswith("urllib") for name in imported), imported
+    assert "shell=True" not in source and "shell=False" in source
+    assert "os.system" not in source
+    assert 'CONTROL_FILE = "runtime-control.json"' in source
+    assert 'PROCESS_FILE = "runtime-process.json"' in source
+    server_source = (PACKAGE / "server.py").read_text(encoding="utf-8")
+    assert "runtime_control.start_runtime(data_root)" in server_source
+    assert "runtime_control.stop_runtime(data_root)" in server_source
+    assert '"/api/runtime/control"' in server_source
+    assert '"/api/runtime/start"' in server_source and '"/api/runtime/stop"' in server_source
+    # The payload never contains the configured start command or its keys.
+    payload_part = source.split("def runtime_control_payload", 1)[1].split(
+        "def fixture_payload", 1
+    )[0]
+    assert '"command"' not in payload_part and '"args"' not in payload_part
+    assert '"cwd"' not in payload_part
+
+
+def test_web_ui_has_runtime_control_and_os_update_copy():
+    index = (WEB / "index.html").read_text(encoding="utf-8")
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    css = (WEB / "console.css").read_text(encoding="utf-8")
+    for needle in ("runtimeControlCard", "runtimeControlStateText", "runtimeControlPill",
+                   "runtimeControlFacts", "runtimeControlNote", "runtimeControlBtns",
+                   "runtimeStartBtn", "runtimeStopBtn", "osUpdates"):
+        assert f'id="{needle}"' in index, needle
+    for needle in ('"/api/runtime/control"', '"/api/runtime/" + action',
+                   "renderRuntimeControl", "renderOsUpdates", "osUpdatesSummaryText",
+                   "read-only", "never installs updates"):
+        assert needle in js, needle
+    assert "Start runtime" in index and "Stop runtime" in index
+    assert ".os-updates" in css and ".cmd-block" in css

@@ -33,6 +33,17 @@ directory is configured, the screens fall back to the synthetic fixture in
 ``sample_data.py`` and say so on every screen. Runtime detection is
 unconfigured by default: no runtime claim is made unless the owner supplies
 ``console/data/probe.json`` with ``label`` + ``executable`` entries. Model
+The local runtime can be started and stopped from the console when the owner
+adds a start command to the git-ignored ``console/data/runtime-control.json``:
+the browser never supplies a command, path or argument, and the console stops
+only the process it started (tracked by PID and process-identity token).
+Without that file the console shows the runtime state and how it is managed,
+with no start/stop buttons. The machine check, the watch and the records also
+carry a read-only operating-system security update check (``osupdates.py``):
+it only queries the host's package manager or local update cache, never
+installs, needs no admin rights and never reboots; it reports the pending
+count with the exact admin list/install commands, or says plainly that the
+query was unavailable. Model
 providers are configured only in the git-ignored ``console/data/providers.json``:
 no provider is enabled by default, so no outbound request is made until an owner
 enables one; enabled remote catalogs are read-only HTTPS GETs cached under
@@ -40,4 +51,4 @@ enables one; enabled remote catalogs are read-only HTTPS GETs cached under
 downloads are never made. See README.md in this folder.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"

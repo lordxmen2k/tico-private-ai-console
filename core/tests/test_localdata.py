@@ -38,6 +38,21 @@ def machine(vram_mb=12282, ram_gb=63.7, free_gb=5591.5):
         }] if vram_mb else [],
         "disks": [{"mount": "D:\\", "free_gb": free_gb, "total_gb": 7451.9}],
         "runtime_detection": probe.runtime_detection_not_configured("test fixture"),
+        "os_updates": {
+            "supported": True,
+            "state": "pending",
+            "state_label": "PENDING",
+            "count": 2,
+            "summary": "2 security updates pending",
+            "source": "apt",
+            "reason": None,
+            "packages": ["pkg-example-a", "pkg-example-b"],
+            "list_command": "apt list --upgradable",
+            "install_command": "sudo apt-get update && sudo apt-get upgrade",
+            "read_only": True,
+            "checked_at": "2026-12-18T13:00:00-05:00",
+            "sample": False,
+        },
         "elevated": False,
     }
 
@@ -305,6 +320,9 @@ def test_check_record_payload_local_verified(tmp_path):
     assert record["refused"] == []
     assert record["checked_at"]
     assert "checked_at_label" in record
+    assert record["os_updates"]["state"] == "pending"
+    assert record["os_updates"]["count"] == 2
+    assert record["os_updates"]["summary"] == "2 security updates pending"
 
 
 def test_check_record_payload_local_refused(tmp_path):
@@ -365,6 +383,7 @@ def test_deployment_payload_blocked_until_verified(tmp_path):
     assert blocked["record_id"] is None
     assert "does not match" in blocked["blocked_reason"]
     assert blocked["sample"] is False
+    assert blocked["os_updates"]["summary"] == "2 security updates pending"
 
 
 def test_deployment_payload_is_unsigned_and_uses_real_state(tmp_path):
@@ -392,6 +411,9 @@ def test_deployment_payload_is_unsigned_and_uses_real_state(tmp_path):
     assert "plan" not in data and "renewal_items" not in data and "stop_note" not in data
     assert data["next_check"] is None
     assert "unsigned" in data["accepted_by"].lower()
+    assert data["os_updates"]["state"] == "pending"
+    assert data["os_updates"]["count"] == 2
+    assert data["os_updates"]["packages"] == ["pkg-example-a", "pkg-example-b"]
     assert data["machine"]["gpu_name"] == "RenderGPU RX 4070 SUPER"
     assert "checked_at" not in data  # timestamps live on the verification/record text
 

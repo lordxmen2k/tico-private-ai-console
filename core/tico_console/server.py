@@ -37,6 +37,9 @@ GET  /api/home             local status + security & model watch (Home)
 GET  /api/watch            security & model watch config, latest result, notifications
 POST /api/watch/check      run the security & model watch now
 GET  /api/runtime          loopback runtime configuration state
+GET  /api/runtime/control  runtime running/stopped state, managed-by note, Start/Stop eligibility
+POST /api/runtime/start    start the owner-configured runtime command (request body ignored)
+POST /api/runtime/stop     stop only the process this console started (request body ignored)
 GET  /api/chat             chat readiness for ?model= [&file=]
 POST /api/chat             stream one answer (NDJSON) from the loopback runtime
 GET  /api/documents        document index status
@@ -68,7 +71,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (
     __version__, catalog, licensing, localdata, product, providers, recordauth,
-    runtime, runtime_jobs, sample_data, watch,
+    runtime, runtime_control, runtime_jobs, sample_data, watch,
 )
 from .assess import assess
 from .probe import collect_machine, scope_from_machine
@@ -485,6 +488,10 @@ def create_server(
                 if local:
                     return self._json(200, runtime_jobs.runtime_payload(data_root))
                 return self._json(200, _fixture_runtime_payload())
+            if path == "/api/runtime/control":
+                if local:
+                    return self._json(200, runtime_control.runtime_control_payload(data_root))
+                return self._json(200, runtime_control.fixture_payload())
             if path == "/api/chat":
                 if local:
                     return self._json(200, runtime_jobs.chat_status(
@@ -652,6 +659,7 @@ def create_server(
                 "/api/chat", "/api/documents/index", "/api/documents/ask",
                 "/api/benchmark", "/api/acceptance", "/api/verify-record",
                 "/api/providers/refresh", "/api/watch/check",
+                "/api/runtime/start", "/api/runtime/stop",
             }
             if path not in routes:
                 return self._json(404, {"error": "not_found"})
@@ -721,6 +729,15 @@ def create_server(
             if not local:
                 return self._json(409, _fixture_runtime_payload())
             try:
+                if path == "/api/runtime/start":
+                    # The request body is deliberately ignored: the command,
+                    # arguments and working directory come only from the
+                    # owner-configured console/data/runtime-control.json.
+                    status, payload = runtime_control.start_runtime(data_root)
+                    return self._json(status, payload)
+                if path == "/api/runtime/stop":
+                    status, payload = runtime_control.stop_runtime(data_root)
+                    return self._json(status, payload)
                 if path == "/api/verify-record":
                     if "record" in body and not isinstance(body.get("record"), dict):
                         return self._json(400, {

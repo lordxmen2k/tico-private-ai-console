@@ -315,11 +315,13 @@ def test_home_endpoint_is_fixture_with_sample_watch(live_server):
     assert watch_payload["network_checks"] == "off"
     assert "Network checks are off" in watch_payload["network_message"]
     assert set(watch_payload["result"]["checks"]) == {
-        "integrity", "load_safety", "advisories", "source_status", "suggestions"
+        "integrity", "load_safety", "advisories", "source_status", "suggestions",
+        "os_updates",
     }
     assert all(check["sample"] is True for check in watch_payload["result"]["checks"].values())
     assert watch_payload["result"]["checks"]["source_status"]["state"] == "off"
     assert watch_payload["result"]["checks"]["suggestions"]["state"] == "off"
+    assert watch_payload["result"]["checks"]["os_updates"]["state"] == "not_configured"
     assert watch_payload["scheduler"]["active"] is False
     status, _, payload = _get_json(
         live_server["base"] + "/api/home?model=does-not-exist"

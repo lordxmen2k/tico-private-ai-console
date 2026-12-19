@@ -254,6 +254,85 @@ def _post(url: str, payload: dict, timeout_s: float):
         ) from None
 
 
+def probe_endpoint(base_url: str, timeout_s: float = 1.5, opener=None) -> dict:
+    """Check whether a loopback runtime endpoint is answering right now.
+
+    One read-only GET to ``{base_url}/v1/models`` with proxies disabled and
+    redirects refused. Any HTTP response — including 4xx — means something is
+    listening on the loopback address. A refused connection, timeout or
+    non-loopback address returns ``reachable: False``. Never raises.
+    """
+    base = str(base_url or "").rstrip("/")
+    url = base + "/v1/models"
+    problem = loopback_error(url)
+    if problem:
+        return {
+            "reachable": False,
+            "status": None,
+            "detail": f"not a loopback runtime URL ({problem})",
+        }
+    request = urllib.request.Request(
+        url, method="GET", headers={"Accept": "application/json"},
+    )
+    try:
+        response = (opener or _opener()).open(request, timeout=timeout_s)
+    except urllib.error.HTTPError as error:
+        return {
+            "reachable": True,
+            "status": int(error.code),
+            "detail": f"endpoint answered HTTP {error.code}",
+        }
+    except urllib.error.URLError as error:
+        reason = error.reason
+        if isinstance(reason, TimeoutError):
+            return {
+                "reachable": False,
+                "status": None,
+                "detail": f"no answer within {timeout_s:g} s",
+            }
+        return {
+            "reachable": False,
+            "status": None,
+            "detail": f"could not connect ({reason})",
+        }
+    except RuntimeCallError as error:
+        if error.kind == "refused":
+            return {
+                "reachable": True,
+                "status": None,
+                "detail": "endpoint answered with a redirect (not followed)",
+            }
+        return {"reachable": False, "status": None, "detail": error.message}
+    except TimeoutError:
+        return {
+            "reachable": False,
+            "status": None,
+            "detail": f"no answer within {timeout_s:g} s",
+        }
+    except OSError as error:
+        return {
+            "reachable": False,
+            "status": None,
+            "detail": f"could not connect ({error})",
+        }
+    try:
+        status = getattr(response, "status", None) or 200
+        try:
+            response.read(512)
+        except Exception:  # noqa: BLE001 - the status is all that matters
+            pass
+    finally:
+        try:
+            response.close()
+        except Exception:  # noqa: BLE001 - closing is best-effort
+            pass
+    return {
+        "reachable": True,
+        "status": int(status),
+        "detail": f"endpoint answered HTTP {status}",
+    }
+
+
 def _error_text(value) -> str:
     if isinstance(value, dict):
         message = value.get("message")

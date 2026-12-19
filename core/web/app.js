@@ -73,6 +73,8 @@
   let acceptBusy = false;
   let providersData = null;
   let providersBusy = false;
+  let runtimeControlData = null;
+  let runtimeControlBusy = false;
 
   function defaultState() {
     return { need: "documents", model: null, context: 8000, installed: false, file: null };
@@ -167,6 +169,67 @@
 
   const RUNTIME_NOT_CONFIGURED_TEXT =
     "Runtime detection is not configured in this build — the console uses the runtime named in console/data/runtime.json.";
+
+  const OS_UPDATE_PILL = {
+    pending: "warn",
+    none: "ok",
+    unavailable: "acc",
+    unsupported: "acc",
+  };
+  const RUNTIME_CONTROL_PILL = {
+    running: "ok",
+    stopped: "acc",
+  };
+
+  function osUpdatesSummaryText(updates) {
+    if (!updates || typeof updates !== "object") return "not checked";
+    if (typeof updates.summary === "string" && updates.summary) return updates.summary;
+    return "not checked";
+  }
+
+  function renderOsUpdates(updates) {
+    const node = $("osUpdates");
+    if (!node) return;
+    clear(node);
+    if (!updates || typeof updates !== "object") {
+      node.hidden = true;
+      return;
+    }
+    node.hidden = false;
+    const head = el("div", "os-updates-head");
+    head.appendChild(el("b", null, osUpdatesSummaryText(updates)));
+    head.appendChild(pill(
+      updates.state_label || String(updates.state || "").toUpperCase(),
+      OS_UPDATE_PILL[updates.state] || "acc"
+    ));
+    node.appendChild(head);
+    if (updates.state === "pending" || updates.state === "none") {
+      if (updates.source) {
+        node.appendChild(el("div", "small dim",
+          "Source: " + updates.source + (updates.checked_at ? " · checked " + updates.checked_at : "")));
+      }
+    } else {
+      const parts = [];
+      if (updates.reason) parts.push("Reason: " + updates.reason);
+      if (updates.source) parts.push("Source: " + updates.source);
+      if (parts.length) node.appendChild(el("div", "small dim", parts.join(" · ")));
+    }
+    if (Array.isArray(updates.packages) && updates.packages.length) {
+      node.appendChild(el("div", "small", "Pending: " + updates.packages.join(", ")));
+    }
+    if (updates.list_command) {
+      node.appendChild(el("div", "cmd-label", "Admin command — list pending updates:"));
+      node.appendChild(el("pre", "cmd-block", updates.list_command));
+    }
+    if (updates.install_command) {
+      node.appendChild(el("div", "cmd-label", "Admin command — install updates (run it yourself):"));
+      node.appendChild(el("pre", "cmd-block", updates.install_command));
+    }
+    if (updates.list_command || updates.install_command) {
+      node.appendChild(el("div", "small dim",
+        "The console only checks — it never installs updates, needs no admin rights and never reboots."));
+    }
+  }
 
   function runtimeDetectionText(data) {
     const direct = data && data.runtime_detection;
@@ -656,6 +719,18 @@
     const runtimeNodes = [runtimeDetectionText(machine)];
     if (inContainer) runtimeNodes.push(pill("container view", "warn"));
     addRow(facts, "Runtimes", runtimeNodes);
+
+    const updates = machine.os_updates || null;
+    if (updates) {
+      const updateNodes = [
+        osUpdatesSummaryText(updates) + " ",
+        pill(updates.state_label || String(updates.state || "").toUpperCase(), OS_UPDATE_PILL[updates.state] || "acc"),
+      ];
+      addRow(facts, "OS security updates", updateNodes);
+    } else {
+      addRow(facts, "OS security updates", ["not checked"]);
+    }
+    renderOsUpdates(updates);
 
     addRow(
       facts,
@@ -1293,6 +1368,7 @@
       ["Format", [data.format]],
       ["Run mode", [data.run_mode]],
       ["Runtime detection", [runtimeDetectionText(data)]],
+      ["OS security updates", [osUpdatesSummaryText(data.os_updates)]],
       ["Licence", [data.licence]],
       ["Checked", [checkedLine]]
     );
@@ -1706,6 +1782,7 @@
       ["Expected pin", [el("span", "mono", data.model.expected_sha256 || "—")]],
       ["Runtime", [data.runtime]],
       ["Runtime detection", [runtimeDetectionText(data)]],
+      ["OS security updates", [osUpdatesSummaryText(data.os_updates)]],
       ["Measured here", [measured.label || "Not measured"]],
       ["Start-up", [data.startup]],
       ["Your data", [data.data.label]],
@@ -1848,6 +1925,7 @@
       ["Model", [data.model.name + " · " + data.model.quant + " · SHA-256 ", el("span", "mono", data.model.sha256)]],
       ["Runtime", [data.runtime]],
       ["Runtime detection", [runtimeDetectionText(data)]],
+      ["OS security updates", [osUpdatesSummaryText(data.os_updates)]],
       ["Measured here (sample)", [
         "prompt " + fmtNum(measured.prompt_tps) + " t/s · decode " + fmtNum(measured.decode_tps) +
         " t/s (median token) · " + fmtNum(measured.vram_used_gb) + " of " + fmtNum(measured.vram_total_gb) + " GB VRAM",
@@ -1937,8 +2015,9 @@
     error: "bad",
     off: "acc",
     not_configured: "acc",
+    unavailable: "acc",
   };
-  const WATCH_CHECK_ORDER = ["integrity", "load_safety", "advisories", "source_status", "suggestions"];
+  const WATCH_CHECK_ORDER = ["integrity", "load_safety", "advisories", "source_status", "suggestions", "os_updates"];
 
   function renderWatch(watch) {
     const checksNode = $("watchChecks");
@@ -2012,6 +2091,111 @@
     }
     if (!rendered) {
       checksNode.appendChild(el("div", "empty-state", "No watch result yet — press Check now."));
+    }
+  }
+
+  function renderRuntimeControl(data) {
+    const pillNode = $("runtimeControlPill");
+    const facts = $("runtimeControlFacts");
+    const noteNode = $("runtimeControlNote");
+    const btns = $("runtimeControlBtns");
+    const startBtn = $("runtimeStartBtn");
+    const stopBtn = $("runtimeStopBtn");
+    const stateText = $("runtimeControlStateText");
+    if (!pillNode || !facts || !noteNode || !btns || !startBtn || !stopBtn) return;
+    const d = data || {};
+    pillNode.textContent = d.running ? "RUNNING" : "STOPPED";
+    pillNode.className = "pill " + (RUNTIME_CONTROL_PILL[d.running ? "running" : "stopped"] || "acc");
+    if (stateText) {
+      if (d.sample || d.error_code === "fixture_mode") {
+        stateText.textContent = "Local mode required — synthetic fixture mode has no runtime to start or stop.";
+      } else if (d.configured) {
+        stateText.textContent = "Started and stopped from this console — only the process it started is stopped.";
+      } else {
+        stateText.textContent = "Managed outside this console — state only, no start or stop buttons.";
+      }
+    }
+    clear(facts);
+    addRow(facts, "State", [d.running ? "Running" : "Stopped"]);
+    if (d.runtime_configured) {
+      addRow(facts, "Endpoint", [
+        (d.endpoint_label || "loopback") +
+        (d.endpoint_reachable ? " — answering" : " — not answering") +
+        (d.endpoint_detail ? " (" + d.endpoint_detail + ")" : ""),
+      ]);
+    } else {
+      addRow(facts, "Endpoint", [d.runtime_notice || "No runtime configured"]);
+    }
+    if (d.process) {
+      addRow(facts, "Process", [
+        "PID " + d.process.pid + " — started by this console" +
+        (d.process.started_at_label ? " at " + d.process.started_at_label : ""),
+      ]);
+    } else {
+      addRow(facts, "Process", [
+        d.endpoint_reachable
+          ? "not started by this console — it is never stopped from here"
+          : "none started by this console",
+      ]);
+    }
+    addRow(facts, "Managed by", [d.manager || "outside this console"]);
+    addRow(facts, "Control file", ["console/data/" + (d.control_file || "runtime-control.json")]);
+    clear(noteNode);
+    noteNode.appendChild(el("b", null,
+      (d.sample || d.error_code === "fixture_mode")
+        ? "Fixture mode."
+        : (d.configured ? "Console-managed runtime." : "No start command configured.")));
+    noteNode.appendChild(document.createTextNode(" " + (d.manager_note || d.notice || "")));
+    if (d.config_error) noteNode.appendChild(document.createTextNode(" Config error: " + d.config_error));
+
+    const showStart = Boolean(d.configured);
+    const showStop = Boolean(d.can_stop);
+    startBtn.hidden = !showStart;
+    startBtn.disabled = runtimeControlBusy || !d.can_start;
+    stopBtn.hidden = !showStop;
+    stopBtn.disabled = runtimeControlBusy || !d.can_stop;
+    btns.hidden = !(showStart || showStop);
+  }
+
+  async function loadRuntimeControl() {
+    try {
+      const data = await api("/api/runtime/control");
+      runtimeControlData = data;
+      if (data.mode) appMode = data.mode;
+      renderRuntimeControl(data);
+    } catch (error) {
+      renderRuntimeControl({
+        running: false,
+        configured: false,
+        can_stop: false,
+        manager: "outside this console",
+        manager_note: "Could not read runtime control state: " + error.message,
+      });
+    }
+  }
+
+  async function runRuntimeControlAction(action) {
+    if (runtimeControlBusy) return;
+    runtimeControlBusy = true;
+    renderRuntimeControl(runtimeControlData || {});
+    let failure = null;
+    try {
+      await apiPost("/api/runtime/" + action, {});
+    } catch (error) {
+      failure = error.message;
+    } finally {
+      runtimeControlBusy = false;
+      try {
+        const data = await api("/api/runtime/control");
+        runtimeControlData = data;
+        renderRuntimeControl(data);
+      } catch (error) {
+        failure = failure || error.message;
+      }
+      if (failure) {
+        const noteNode = $("runtimeControlNote");
+        if (noteNode) noteNode.appendChild(el("div", "small", "Action failed — " + failure));
+      }
     }
   }
 
@@ -2137,6 +2321,7 @@
     }
     setBanner("home", data, "local status from this machine and the latest watch result; nothing expires and nothing is sent anywhere.");
     if (currentRoute === "home") renderHome(data);
+    await loadRuntimeControl();
   }
 
   async function runWatchCheck() {
@@ -3207,6 +3392,12 @@
 
     $("watchCheckNow").addEventListener("click", () => {
       runWatchCheck().catch((error) => showScreenError("homeFeed", error));
+    });
+    $("runtimeStartBtn").addEventListener("click", () => {
+      runRuntimeControlAction("start").catch((error) => showScreenError("homeFeed", error));
+    });
+    $("runtimeStopBtn").addEventListener("click", () => {
+      runRuntimeControlAction("stop").catch((error) => showScreenError("homeFeed", error));
     });
     $("homeChat").addEventListener("click", () => { location.hash = "#/chat"; });
 

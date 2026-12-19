@@ -67,6 +67,7 @@
           <div class="kv" id="facts">
             <span class="k">Reading…</span><span class="muted">probing this machine</span>
           </div>
+          <div class="os-updates" id="osUpdates" hidden></div>
           <p class="note" id="probeNote"></p>
         </section>
 
@@ -263,6 +264,24 @@
       <div class="source-banner" id="bannerHome"></div>
 
       <div class="statrow" id="homeStats"></div>
+
+      <section class="card" id="runtimeControlCard">
+        <div class="list-head watch-top">
+          <div>
+            <h3 style="margin:0">Local runtime — start / stop</h3>
+            <span class="small dim" id="runtimeControlStateText">reading runtime state…</span>
+          </div>
+          <div class="btns">
+            <span class="pill" id="runtimeControlPill">…</span>
+          </div>
+        </div>
+        <div class="kv tight" id="runtimeControlFacts"></div>
+        <div class="note-box" id="runtimeControlNote"></div>
+        <div class="btns" id="runtimeControlBtns" hidden style="margin-top:10px">
+          <button class="btn sm" id="runtimeStartBtn" type="button">Start runtime</button>
+          <button class="btn sm ghost" id="runtimeStopBtn" type="button">Stop runtime</button>
+        </div>
+      </section>
 
       <section class="card" id="watchCard">
         <div class="list-head watch-top">

@@ -468,6 +468,7 @@ def deployment_record(model_id: str | None, need: str | None,
         "client": copy.deepcopy(sample_data.CLIENT),
         "machine": summary,
         "runtime_detection": summary["runtime_detection"],
+        "os_updates": copy.deepcopy(sample_data.OS_UPDATES_SAMPLE),
         "probe_scope": scope,
         "scope_warning": scope["warning"],
         "assessment": {

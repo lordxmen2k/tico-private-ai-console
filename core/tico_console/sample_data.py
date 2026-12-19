@@ -226,6 +226,23 @@ _RECORD_META = {
 }
 
 
+OS_UPDATES_SAMPLE = {
+    "supported": True,
+    "state": "unavailable",
+    "state_label": "UNAVAILABLE",
+    "count": None,
+    "summary": "SAMPLE — fixture mode did not query operating system updates.",
+    "source": None,
+    "reason": "fixture mode",
+    "packages": [],
+    "list_command": None,
+    "install_command": None,
+    "read_only": True,
+    "checked_at": None,
+    "sample": True,
+}
+
+
 def _build_check_record(model: dict) -> dict:
     meta = _RECORD_META[model["id"]]
     size = model["size_gb"]
@@ -295,6 +312,7 @@ def _build_check_record(model: dict) -> dict:
             },
         ],
         "refused": meta["refused"],
+        "os_updates": dict(OS_UPDATES_SAMPLE),
         "sample": True,
     }
 

@@ -16,6 +16,9 @@ The data directory (default ``console/data``, override with ``--data-dir`` or
       watch.json         optional security & model watch configuration
       advisories.json    optional owner-supplied runtime advisory list
       watch-result.json  latest watch result, notifications and last-look state
+      runtime-control.json  optional owner start/stop config for the local runtime
+      runtime-process.json  PID + identity token of a runtime the console started
+      runtime-process.log   output of a runtime the console started
 
 Everything here computes from the actual files on disk: size, streamed
 SHA-256, format sniffing from the file header, and real timestamps. A check
@@ -36,7 +39,7 @@ import json
 import os
 from pathlib import Path
 
-from . import catalog, product, recordauth, runtime, sample_data
+from . import catalog, osupdates, product, recordauth, runtime, sample_data
 from .assess import assess
 from .probe import runtime_detection_from_machine, scope_from_machine
 
@@ -572,6 +575,7 @@ def check_record_payload(data_dir: str, model_id: str | None,
     )
     scope = scope_from_machine(machine)
     detection = runtime_detection_from_machine(machine)
+    os_update_state = osupdates.os_updates_from_machine(machine)
 
     record = {
         **_local_fields("check record computed from the file on disk"),
@@ -617,6 +621,7 @@ def check_record_payload(data_dir: str, model_id: str | None,
         "install_allowed": install_allowed,
         "refusal_reason": refusal_reason,
         "runtime_detection": detection,
+        "os_updates": os_update_state,
         "probe_scope": scope,
         "scope_warning": scope["warning"],
     }
@@ -895,6 +900,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
     summary = catalog.machine_summary(machine)
     scope = scope_from_machine(machine)
     detection = runtime_detection_from_machine(machine)
+    os_update_state = osupdates.os_updates_from_machine(machine)
     ver = verify_model(data_dir, model, pins, file_arg)
 
     if not ver["verified"]:
@@ -905,6 +911,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
             "blocked_reason": ver["reason"] or "The model file is not verified.",
             "record_id": None,
             "runtime_detection": detection,
+            "os_updates": os_update_state,
             "probe_scope": scope,
             "scope_warning": scope["warning"],
             "model": {
@@ -1090,6 +1097,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
         },
         "machine": summary,
         "runtime_detection": detection,
+        "os_updates": os_update_state,
         "probe_scope": scope,
         "scope_warning": scope["warning"],
         "assessment": {

@@ -119,6 +119,21 @@ def machine(vram_mb=12282, ram_gb=63.7, free_gb=5591.5):
             "entries": [],
             "message": "Runtime detection is not configured in this build (test fixture).",
         },
+        "os_updates": {
+            "supported": True,
+            "state": "none",
+            "state_label": "OK",
+            "count": 0,
+            "summary": "No security updates pending",
+            "source": "apt",
+            "reason": None,
+            "packages": [],
+            "list_command": "apt list --upgradable",
+            "install_command": "sudo apt-get update && sudo apt-get upgrade",
+            "read_only": True,
+            "checked_at": "2026-12-18T13:00:00-05:00",
+            "sample": False,
+        },
         "elevated": False,
     }
 
@@ -2129,6 +2144,9 @@ def test_run_watch_local_only_writes_result_with_timestamps(tmp_path):
     assert result["checks"]["advisories"]["state"] == "not_configured"
     assert result["checks"]["source_status"]["state"] == "off"
     assert result["checks"]["suggestions"]["state"] == "off"
+    assert result["checks"]["os_updates"]["state"] == "ok"
+    assert result["checks"]["os_updates"]["summary"] == "No security updates pending"
+    assert "List: apt list --upgradable" in [item["text"] for item in result["checks"]["os_updates"]["items"]]
     assert result["sources"] == {}
     assert result["next_check_at"] == "2026-12-19T13:00:00-05:00"
     assert "(local)" in result["next_check_at_label"]
@@ -2137,10 +2155,11 @@ def test_run_watch_local_only_writes_result_with_timestamps(tmp_path):
     assert result["sample"] is False
 
     notifications = result["notifications"]
-    assert len(notifications) == 6
+    assert len(notifications) == 7
     assert [item["key"] for item in notifications] == [
         "check:integrity", "check:load_safety", "check:advisories",
-        "check:source_status", "check:suggestions", "check:network",
+        "check:source_status", "check:suggestions", "check:os_updates",
+        "check:network",
     ]
     assert notifications[0]["level"] == "ok"
     assert notifications[0]["title"] == "Model file integrity — OK"
@@ -2150,9 +2169,11 @@ def test_run_watch_local_only_writes_result_with_timestamps(tmp_path):
     assert notifications[0]["first_seen_at"] == NOW
     assert notifications[2]["level"] == "info"
     assert notifications[3]["level"] == "info"
-    assert notifications[5]["title"] == "Network checks are off"
-    assert notifications[5]["body"] == watch.NETWORK_MESSAGE_OFF
-    assert notifications[5]["category"] == "network"
+    assert notifications[5]["title"] == "OS security updates — OK"
+    assert notifications[5]["body"] == "No security updates pending"
+    assert notifications[6]["title"] == "Network checks are off"
+    assert notifications[6]["body"] == watch.NETWORK_MESSAGE_OFF
+    assert notifications[6]["category"] == "network"
 
     stored = data_dir / "watch-result.json"
     assert stored.is_file()
@@ -2191,7 +2212,7 @@ def test_run_watch_second_run_preserves_first_seen_and_older_notifications(tmp_p
     assert result["next_check_at_label"] is None
     assert result["config_warnings"] == []
     notifications = result["notifications"]
-    assert len(notifications) == 7
+    assert len(notifications) == 8
     integrity = notifications[0]
     assert integrity["key"] == "check:integrity"
     assert integrity["at"] == NOW2
@@ -2354,6 +2375,7 @@ def test_build_notifications_levels_and_caps():
         "advisories": watch._check("advisories", "bad", "bad summary", [], "is", "is not"),
         "source_status": watch._check("source_status", "error", "error summary", [], "is", "is not"),
         "suggestions": watch._check("suggestions", "not_configured", "nc summary", [], "is", "is not"),
+        "os_updates": watch._check("os_updates", "unavailable", "unavailable summary", [], "is", "is not"),
     }
     previous = [
         {"key": f"legacy:{index}", "at": "2026-11-30T10:00:00-05:00",
@@ -2370,21 +2392,23 @@ def test_build_notifications_levels_and_caps():
         checks, previous, NOW, "19 Dec 2026, 12:00:00 (local)", True, "network on"
     )
     assert len(notes) == watch.MAX_NOTIFICATIONS
-    fresh = notes[:6]
+    fresh = notes[:7]
     assert [item["key"] for item in fresh] == [
         "check:integrity", "check:load_safety", "check:advisories",
-        "check:source_status", "check:suggestions", "check:network",
+        "check:source_status", "check:suggestions", "check:os_updates",
+        "check:network",
     ]
     assert [item["level"] for item in fresh] == [
-        "ok", "warn", "bad", "error", "info", "info",
+        "ok", "warn", "bad", "error", "info", "info", "info",
     ]
     assert fresh[0]["first_seen_at"] == "2026-12-01T09:00:00-05:00"
     assert fresh[1]["first_seen_at"] == NOW
-    assert fresh[5]["title"] == "Network checks are on"
-    assert fresh[5]["body"] == "network on"
+    assert fresh[5]["title"] == "OS security updates — UNAVAILABLE"
+    assert fresh[6]["title"] == "Network checks are on"
+    assert fresh[6]["body"] == "network on"
     # No duplicate check keys survived from the previous list.
     assert sum(1 for item in notes if item["key"] == "check:integrity") == 1
-    assert notes[6]["key"] == "legacy:0"
+    assert notes[7]["key"] == "legacy:0"
 
 
 # --------------------------------------------------------------------------- #
@@ -2530,7 +2554,7 @@ def test_sample_watch_payload_is_honest_fixture_data():
     assert list(result["checks"].keys()) == list(watch.CHECK_ORDER)
     for key in ("source_status", "suggestions"):
         assert result["checks"][key]["state"] == "off"
-    for key in ("integrity", "load_safety", "advisories"):
+    for key in ("integrity", "load_safety", "advisories", "os_updates"):
         assert result["checks"][key]["state"] == "not_configured"
     for check in result["checks"].values():
         assert check["sample"] is True
@@ -2696,14 +2720,14 @@ def test_local_server_watch_routes_run_now_and_expose_result(tmp_path):
         assert status == 200
         assert after["result"]["trigger"] == "manual"
         assert after["checked_at"] == ran["checked_at"]
-        assert len(after["notifications"]) == 6
+        assert len(after["notifications"]) == 7
 
         status, home_after = request_json(
             base + "/api/home?model=demo-7b&need=documents&context=8000"
         )
         assert status == 200
         assert home_after["watch"]["result"]["trigger"] == "manual"
-        assert len(home_after["items"]) == 6
+        assert len(home_after["items"]) == 7
         assert home_after["items"][0]["id"] == "check:integrity"
         assert home_after["items"][0]["at_label"] == ran["result"]["checked_at_label"]
 

@@ -1,4 +1,4 @@
-# Tico Private AI Console — core (v1.0.0: self-contained Enterprise package, security & model watch, owner-configured model providers, honest runtime detection, container image with container-scope notice, keyed authentication, re-check, BM25 retrieval)
+# Tico Private AI Console — core (v1.0.1: self-contained Enterprise package, runtime start/stop, read-only OS security update check, security & model watch, owner-configured model providers, honest runtime detection, container image with container-scope notice, keyed authentication, re-check, BM25 retrieval)
 
 A Tico Internet LLC product · ticointernet.com
 
@@ -144,10 +144,37 @@ never passed by `__main__.py`. The operator-only issuer CLI is `python -m tico_c
 (`keygen`, `issue --machine-code CODE --customer NAME --private-key PATH --out FILE
 [--version-line 1.x] [--expiry-date YYYY-MM-DD]`). Customer guide: [`../LICENSING.md`](../LICENSING.md).
 
+v1.0.1 adds **start/stop of the local model runtime from the console** and a **read-only operating
+system security update check**. Runtime control is configured only in the git-ignored
+`console/data/runtime-control.json` (`version`, optional `managed_by`, `start.command`,
+`start.args`, `start.cwd`, `stop_timeout_s` 1–300 default 15). `GET /api/runtime/control` reports
+running/stopped state from a loopback endpoint probe plus an identity-matched tracked process;
+`POST /api/runtime/start` and `POST /api/runtime/stop` ignore their request body completely — no
+command, argument or path is ever taken from the browser or returned in a payload. The console
+starts the runtime with `shell=False`, records the PID and a process-identity token in
+`console/data/runtime-process.json` and appends output to `console/data/runtime-process.log`.
+Stop asks once (SIGTERM on POSIX, console break on win32), waits `stop_timeout_s`, then forces
+termination; it stops only the process this console started and refuses when the recorded PID now
+belongs to another process. With no start command configured (for example a system service managed
+by customer IT) the card shows state and management note with no buttons. `osupdates.py` adds the
+read-only OS security update query (apt-get simulation, dnf/yum `-C check-update --security`,
+zypper `--no-refresh list-patches --category security`, or the local Windows update cache with
+`Online = $false`): states `pending` (`N security updates pending`), `none`, `unavailable`
+(`count: null`, never zero, with a reason) and `unsupported`; the exact administrator list and
+install commands are returned as text and never executed — no admin rights, no install, no reboot.
+The machine snapshot carries `os_updates`; check and deployment records store it; the watch gains
+a sixth check **OS security updates** (pending → WARNING, unavailable → UNAVAILABLE, unsupported
+→ OFF). New routes: `GET /api/runtime/control`, `POST /api/runtime/start`,
+`POST /api/runtime/stop`.
+
 ## Status
 
-- **Built and tested (v1.0.0):** 605 tests collected (604 pass on the win32 host and one POSIX-only
-  test is skipped). All twelve screens remain, and Home now carries the **security & model watch**
+- **Built and tested (v1.0.1):** 668 tests collected (667 pass on the win32 host and one POSIX-only
+  test is skipped). All twelve screens remain; v1.0.1 adds the **Local runtime — start / stop**
+  card on Home (owner-configured `runtime-control.json`, no command from the browser, stop only
+  the process this console started), the read-only **OS security updates** check on Machine check,
+  in the watch and in the check and deployment records (never installs, no admin rights, never
+  reboots; unavailable is never shown as zero), and Home carries the **security & model watch**
   panel (status, **Check now**, per-check cards with "It is:" / "It is not:", and local
   notifications with timestamps). v1.0.0 adds the watch module, the offline machine-bound licence
   (`licensing.py`, `licence_tool.py`, the licence page `/licence`), the self-contained package copy
@@ -161,16 +188,18 @@ never passed by `__main__.py`. The operator-only issuer CLI is `python -m tico_c
   are never returned, the Models page remote-catalog section, and the Settings — providers screen.
   Every screen states its data source.
 - **Not built / not part of the software:** public-key signatures over records (records carry keyed
-  HMAC-SHA256 only; the pure-stdlib Ed25519 in `licensing.py` verifies licence files), starting or
-  stopping the runtime (you start it; the console only talks to it), model download (remote catalog
-  entries are informational only; watch suggestions download nothing), fine-tuning (hand-off only),
+  HMAC-SHA256 only; the pure-stdlib Ed25519 in `licensing.py` verifies licence files), starting a
+  runtime without an owner-configured start command or stopping a runtime the console did not
+  start, installing operating-system updates (the console only checks and shows the admin
+  commands), model download (remote catalog entries are informational only; watch suggestions
+  download nothing), fine-tuning (hand-off only),
   capacity scheduling and a team console, provider account changes (the console only makes
   read-only GETs to the provider's own API). There is no paid feed, no plan tiers, no subscription
   and no Tico server dependency; the only licence check is the offline machine-bound one in
   `licensing.py`; the watch runs inside the console process (no separate daemon or service). The
   fixture mode shows placeholder content and labels it SAMPLE.
 - **No outbound request by default:** the server binds `127.0.0.1` unless `--host 0.0.0.0` is passed
-  for a container, answers GET/HEAD plus POST on the eight API POST routes, and sends
+  for a container, answers GET/HEAD plus POST on the ten API POST routes, and sends
   `Content-Security-Policy: default-src 'self'; connect-src 'self'` so the browser UI can only call
   the local server. Two modules may open a connection: `runtime.py` only to loopback hosts, and
   `providers.py` only to an owner-enabled remote catalog provider from `console/data/providers.json`
@@ -229,6 +258,9 @@ console/data/
   advisories.json    optional owner-supplied advisory list (owner ids; repository ships none)
   watch-result.json  written by the watch: latest result, notifications and source snapshots with timestamps
   runtime.json       optional runtime endpoint + model id (loopback only; default: none)
+  runtime-control.json optional owner start/stop config for the runtime (start.command, start.args, start.cwd, stop_timeout_s, managed_by)
+  runtime-process.json written by the console when it starts the runtime: PID + process-identity token (never the command)
+  runtime-process.log  appended output of a runtime the console started
   probe.json         optional owner-supplied runtime-detection entries (label + executable)
   providers.json     optional owner-configured model providers (every provider disabled by default)
   provider-cache.json cached remote catalog lists + fetch times (written by provider refresh)
@@ -292,8 +324,9 @@ search screen):
 
 ### `runtime.json` (optional — loopback only)
 
-The console does **not** start a runtime and ships no runtime. If you already have one listening on
-this machine, point the console at it:
+The console ships no runtime. Point it at a runtime listening on this machine, and optionally let
+the console start and stop that runtime from an owner-configured start command (see
+`runtime-control.json` below):
 
 ```json
 {
@@ -311,6 +344,81 @@ this machine, point the console at it:
 - `timeout_s` is optional, 1–600, default 120.
 - When `runtime.json` is absent, invalid, disabled or refused, every runtime screen shows
   **“No runtime configured”** with the reason, and no runtime job can start.
+
+### `runtime-control.json` (optional — start/stop the runtime from the console)
+
+The console never accepts a start command, argument or path from the browser. To offer **Start
+runtime** and **Stop runtime** on Home, the owner writes the git-ignored
+`console/data/runtime-control.json` (copy `console/runtime-control.example.json` — placeholders
+only):
+
+```json
+{
+  "version": 1,
+  "managed_by": "Customer IT system service (optional note)",
+  "start": {
+    "command": "your-runtime-executable",
+    "args": ["--host", "127.0.0.1", "--port", "11434"],
+    "cwd": "optional working directory"
+  },
+  "stop_timeout_s": 15
+}
+```
+
+- `start.command` is required for the controls to appear; `start.args` is a list of at most 64
+  strings; `start.cwd` is optional; `stop_timeout_s` is 1–300 seconds (default 15). A missing,
+  invalid or oversized file means **no controls**: the card shows state and the plain reason, and
+  `POST /api/runtime/start` answers `409 not_configured` (or `409 control_config_error`) without
+  echoing the file's values. `managed_by` is an optional note shown when the runtime is managed
+  outside the console.
+- **No start command configured** (file absent, or only `managed_by` present — for example a
+  system service installed by customer IT): Home shows whether the runtime is running or stopped,
+  says how it is managed, and offers **no Start/Stop buttons**.
+- **Start** runs `start.command` with `start.args` and `start.cwd` using `shell=False`, records
+  the PID and a process-identity token (win32: process creation time; POSIX: `/proc/<pid>/stat`
+  start time) in `console/data/runtime-process.json`, and appends the runtime's stdout/stderr to
+  `console/data/runtime-process.log`. It refuses (`409 already_running`) when tracked or when the
+  configured loopback endpoint is already answering — the console never starts a second runtime
+  and never touches a runtime it did not start. The API payload never contains the command,
+  arguments or working directory, and the request body is ignored.
+- **Stop** acts only on the process recorded in `runtime-process.json` whose identity token still
+  matches the live process (a reused PID or a process the console did not start is refused with
+  `409 not_tracked` and nothing is stopped). It asks the process to stop once (SIGTERM on POSIX,
+  console break on win32), waits up to `stop_timeout_s`, then forces termination; if the process
+  is still alive it answers `500 stop_failed` and keeps the record. A runtime started by a system
+  service or by hand has no matching record and can never be stopped from here.
+- **State** comes from two read-only facts: the loopback endpoint probe (`runtime.json`) and the
+  identity-matched tracked process. The runtime endpoint rules in `runtime.json` are unchanged
+  (loopback only).
+
+### OS security updates — check only (no config file)
+
+The console checks whether the host has pending operating-system security updates and **never
+installs them**: it never runs an install command, never asks for administrator rights and never
+reboots.
+
+- **Read-only queries** (fixed argv, `shell=False`, 15 s timeout, one query cached for 5 minutes):
+  - Linux: `apt-get -s -o Debug::NoLocking=1 upgrade` (counts `Inst …` lines whose candidate comes
+    from a `-security` pocket), `dnf -C -q check-update --security` (exit 100 rows) / `yum` the
+    same, or `zypper --non-interactive --no-refresh list-patches --category security`. The first
+    manager found on `PATH` in that order is used.
+  - Windows: a read-only query of the local update cache via the update-session COM object with
+    `Online = $false` (no network search). No completed local scan → `unavailable`, never zero.
+- **States:** `pending` (`N security updates pending`, up to ten package names, plus the exact
+  administrator list and install commands as text), `none` (`No security updates pending`),
+  `unavailable` (`count: null` and a plain reason: no supported manager, query failed or timed out,
+  no completed local update scan, or the query could not be read) and `unsupported` (other
+  operating systems). `unavailable` is **never** reported as zero.
+- **Where it appears:** the Machine check card (summary, state, source/reason, pending package
+  names, the admin list and install commands and the read-only note), the check record and the
+  deployment record (`os_updates` — evidence of the machine's condition at the time), and the
+  watch as its sixth check **OS security updates** (pending → WARNING, none → OK, unavailable →
+  UNAVAILABLE, unsupported → OFF). The administrator commands are shown to the owner to run
+  themselves; the console does not execute them. They are also recorded in `os_updates`.
+- **Honest limits:** this only reports what the host's own package manager or update cache says.
+  It is not a vulnerability scan, it does not fetch advisories, and a host with no supported
+  package manager or no completed update scan shows `UNAVAILABLE` with the reason. On a host
+  running as a user without the rights to read the update cache the answer is `unavailable`.
 
 **Single switch to remove the feature:** `RUNTIME_FEATURE = True` at the top of
 `tico_console/runtime.py`. Set it to `False` (or delete `runtime.py`, `runtime_jobs.py`,
@@ -445,7 +553,7 @@ advisory list configured** and compares nothing. Runtime names come from `probe.
 from `<executable> --version` (`shell=False`, 3 s timeout); an unreadable version or a runtime not
 found on PATH is reported honestly.
 
-**What the five checks are — and are not.** (1) *Model file integrity* compares size and streamed
+**What the six checks are — and are not.** (1) *Model file integrity* compares size and streamed
 SHA-256 of pinned files with `pins.json` (not a malware scan). (2) *Load safety* reads the file
 header only: GGUF is weights-only; pickle, PE/ELF executables are formats that can execute code;
 ZIP and unknown formats are flagged (not a malware scan, not proof the file is safe). (3) *Runtime
@@ -458,7 +566,10 @@ provider — lists up to five newer non-private ungated entries whose size fits 
 and free disk, each with a plain reason (not a download, not an install, not a recommendation; the
 console keeps using the model in `runtime.json`). The suggestions baseline date is the current
 catalogue model's `released_at`, else the source snapshot's `last_modified`, else the catalog entry
-for the current model; with no baseline date the check says so.
+for the current model; with no baseline date the check says so. (6) *OS security updates* is a
+read-only query of the host's package manager or local update cache (never installs, no admin
+rights, never reboots); pending updates are WARNING, unavailable is UNAVAILABLE with a reason and
+`count: null` (never zero), unsupported is OFF.
 
 **Results.** Every run writes `console/data/watch-result.json` (per-check state, summary, items,
 timestamp, next check, source snapshots and notifications). Home shows one notification per check
@@ -694,11 +805,12 @@ measurements on the machine.
 ## Where the data lives
 
 - **Local data** (`localdata.py`): `console/data/catalogue.json`, `pins.json`, `models/`,
-  optional `runtime.json`, `probe.json`, `providers.json`, `provider-cache.json`, `watch.json`,
-  `advisories.json`, `watch-result.json`, `licence.json`, `volume-id`, `record-key.txt`,
-  `docsearch.json` and `docs/`; saved results in `index.json`, `benchmark.json`, `acceptance.json`
-  and `recheck.json`. Everything in local mode is computed from these files. A leftover `feed.json`
-  is ignored.
+  optional `runtime.json`, `runtime-control.json`, `probe.json`, `providers.json`,
+  `provider-cache.json`, `watch.json`, `advisories.json`, `watch-result.json`, `licence.json`,
+  `volume-id`, `record-key.txt`, `docsearch.json` and `docs/`; saved results in `index.json`,
+  `benchmark.json`, `acceptance.json` and `recheck.json`; runtime control writes
+  `runtime-process.json` and `runtime-process.log` when it starts the runtime. Everything in local
+  mode is computed from these files. A leftover `feed.json` is ignored.
 - **Licensing** (`licensing.py`, stdlib only; `licence_tool.py`, operator-only CLI): pure-Python
   Ed25519 (`ed25519_sign`, `ed25519_verify`, `issuer_key_id_for`), the embedded issuer public key
   (`ISSUER_PUBLIC_KEY`, `ISSUER_KEY_ID`), salted-hash machine fingerprint and tolerance
@@ -711,18 +823,30 @@ measurements on the machine.
 - **Authentication and re-check modules:** `recordauth.py` (key lookup — env then data file —,
   canonical JSON, HMAC-SHA256 tag, apply/verify, never emits the key), `recheck.py` (per-pin
   size/SHA-256 re-check, report writer, summary formatter).
-- **Security & model watch** (`watch.py`, stdlib only): scheduled/manual checks, advisory matching,
-  source status, newer-model suggestions, `watch-result.json`, local notifications and the
-  in-process `WatchScheduler`. It reaches the network only through `providers.fetch_provider_json`
-  and only when a provider is enabled; `subprocess` runs `<executable> --version` with
-  `shell=False`.
-- **Local runtime modules:** `runtime.py` (config, loopback guard, transport, removable switch),
-  `docsearch.py` (chunking, index, BM25 + phrase-boost search, config validation, citations, RAG
-  prompt), `runtime_jobs.py` (chat, documents, benchmark, acceptance, deployment enrichment).
+- **Security & model watch** (`watch.py`, stdlib only): scheduled/manual checks (including the
+  sixth **OS security updates** check), advisory matching, source status, newer-model suggestions,
+  `watch-result.json`, local notifications and the in-process `WatchScheduler`. It reaches the
+  network only through `providers.fetch_provider_json` and only when a provider is enabled;
+  `subprocess` runs `<executable> --version` with `shell=False`.
+- **OS security updates** (`osupdates.py`, stdlib only): pure parsers for synthetic/real package
+  manager text (apt-get simulation, dnf/yum check-update, zypper list-patches, Windows update-cache
+  key=value output), the fixed-argv read-only queries (`shell=False`, 15 s timeout, 5 min cache),
+  the admin list/install command text (never executed), `collect_os_updates`, `normalize_snapshot`
+  and `os_updates_from_machine`. `unavailable` always carries `count: None`, never `0`.
+- **Runtime start/stop** (`runtime_control.py`, stdlib only): `runtime-control.json` validation
+  (never echoing values on error), process identity (win32 creation time / POSIX `/proc` start
+  time), `runtime_control_payload`, `start_runtime` (`shell=False`, PID + identity recorded,
+  stdout/stderr appended to `runtime-process.log`), `stop_runtime` (only the identity-matched
+  process this console started; graceful ask, `stop_timeout_s`, forced termination; `409`/`500`
+  refusals never touch another process).
+- **Local runtime modules:** `runtime.py` (config, loopback guard, transport, endpoint probe,
+  removable switch), `docsearch.py` (chunking, index, BM25 + phrase-boost search, config
+  validation, citations, RAG prompt), `runtime_jobs.py` (chat, documents, benchmark, acceptance,
+  deployment enrichment).
 - **Synthetic fixture** (`sample_data.py`), one place, clearly labelled:
   `MODELS`, `CHECK_RECORDS`, `TEST_QUESTIONS`, `INSTALL_DATA_SUMMARY`, `DEPLOYMENT`, `PACKAGE`,
-  `WATCH_NOTIFICATIONS`, `HOME_SPARKLINE`, `CLIENT`; hashes and commits start with `sample-`.
-  `SAMPLE_NOTICE` is sent in every fixture API payload.
+  `WATCH_NOTIFICATIONS`, `HOME_SPARKLINE`, `OS_UPDATES_SAMPLE`, `CLIENT`; hashes and commits start
+  with `sample-`. `SAMPLE_NOTICE` is sent in every fixture API payload.
 - **Static product options** (`product.py`): the three needs and the context-length limits —
   product copy, not fixture data.
 
@@ -730,21 +854,24 @@ measurements on the machine.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "1.0.0"}` |
+| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "1.0.1"}` |
 | `GET /api/licence` | licence status for this machine: `licensed`, `reason_code`, `reason`, `machine_code`, `binding`, `binding_label`, `weaker_binding`, `fingerprint` (salted component hashes only), `fingerprint_hash`, `licence_file`, `licence` (customer, version line, perpetual/expiry, issue date, issuer key id — never the private key), `console_version`, `product`; always available, licensed or not |
 | `POST /api/licence/check` | re-runs the licence check now (fresh fingerprint and file re-read) and returns the same status payload; always available |
-| `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "scope": <scope>, "data_source": "probe"}` — fresh probe each call; `machine.runtime_detection` is `{configured, status, reason, entries, message}` (unconfigured by default, owner entries from `console/data/probe.json` when supplied); `scope` is `{kind, label, in_container, reason, warning}` (`container` or `host`) |
+| `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "scope": <scope>, "data_source": "probe"}` — fresh probe each call; `machine.runtime_detection` is `{configured, status, reason, entries, message}` (unconfigured by default, owner entries from `console/data/probe.json` when supplied); `machine.os_updates` is the read-only OS security update snapshot (`state` pending/none/unavailable/unsupported, `count`, `summary`, `source`, `reason`, `packages`, `list_command`, `install_command`, `checked_at`; `count` is `null` when unavailable); `scope` is `{kind, label, in_container, reason, warning}` (`container` or `host`) |
 | `GET /api/needs` | needs + context spec + package (`data_source: "local"` or `"fixture"`) |
 | `GET /api/catalog?need=&context=` | catalogue with fit against this machine (`data_source`, `mode`, `counts`, `models`) plus `remote_catalogs` — a cache-backed view of enabled remote providers and their cached models (no network request; local `models` unchanged) |
 | `GET /api/providers` | configured providers with `label`, `kind`, `base_url`, `models_path`, `enabled`, `auth` (`type`, `source`, `token_env`, `token_file`, `token_configured`, `message` — never the token), `status` (`disabled`/`local_runtime`/`never_fetched`/`ok`/error states), `error`, `fetched_at`, `last_attempt_at`, `age_text`, `model_count`, `models` (enabled remote only), `status_message`; plus `config_error`, `config_errors`, `cache_error`, `outbound_enabled`, `notice`; fixture mode returns an empty provider list with a local-mode notice |
 | `POST /api/providers/refresh` | `{}` refreshes every enabled remote catalog provider; `{"provider": "<label>"}` refreshes one — returns the providers payload plus `remote_catalogs` and `refreshed` (`label`, `status`, `error`, `model_count`, `fetched_at`, `last_attempt_at`); unknown label → `404 unknown_provider`, disabled → `409 provider_disabled`, local runtime → `409 not_remote`, malformed provider field → `400 bad_request`, config error → `400 providers_config_error`, fixture mode → `409 fixture_mode` |
-| `GET /api/check-record?model=&context=[&file=]` | local: record computed from the actual file + `authentication` block (authenticated tag or UNAUTHENTICATED with reason); fixture: sample record + sample UNAUTHENTICATED block (404 unknown model) |
+| `GET /api/check-record?model=&context=[&file=]` | local: record computed from the actual file + `authentication` block (authenticated tag or UNAUTHENTICATED with reason) + `os_updates` (read-only OS security update state at check time; missing → unavailable, `count: null`); fixture: sample record + sample UNAUTHENTICATED block (404 unknown model) |
 | `GET /api/install?model=&need=&context=[&file=]` | local: file verification + steps; `awaiting_file` when no file given; fixture: sample install plan |
-| `GET /api/deployment?model=&need=&context=[&file=]` | local: record from verified state + recorded runtime results + `recheck` section + `package` block + `authentication` block, or `blocked: true` with `blocked_reason` (and latest `recheck`); fixture: sample record + sample UNAUTHENTICATED block |
+| `GET /api/deployment?model=&need=&context=[&file=]` | local: record from verified state + recorded runtime results + `recheck` section + `package` block + `authentication` block + `os_updates` (also in the blocked answer), or `blocked: true` with `blocked_reason` (and latest `recheck`); fixture: sample record + sample UNAUTHENTICATED block |
 | `GET /api/home?model=&need=&context=` | local: local status (model on this machine, GPU memory, network checks on/off, package), the watch payload attached as `watch`, local notifications as `items` (with timestamps) and `empty_state` (`No watch result yet` / `No notifications`); fixture: synthetic Home + sample watch |
 | `GET /api/watch` | local: watch config + warnings, advisories file state, latest result, notifications, `network_checks` (`on`/`off`) + message, scheduler status, notice; fixture: labelled sample watch (all checks say SAMPLE) |
 | `POST /api/watch/check` | local: runs the watch now (writes `watch-result.json`) and returns the watch payload with `ran: true`, `mode: "local"`, `sample: false`; fixture: `409 fixture_mode`; write failure: `500 storage_error` |
 | `GET /api/runtime` | runtime config state: `configured`, `host_label`, `runtime_model`, `runtime_notice`, `allowed_hosts` |
+| `GET /api/runtime/control` | runtime control state: `state` (`running`/`stopped`), `running`, `configured`, `control_file_present`, `config_error`, `managed_by`, `manager`, `manager_note`, `runtime_configured`, `endpoint_label`, `endpoint_reachable`, `endpoint_status`, `endpoint_detail`, `process` (`pid`, `started_at`, `started_at_label`, `log_file` — only when identity-matched and alive), `can_start`, `can_stop`, `stop_timeout_s`, `process_file`, `log_file`, `loopback_only`; never the configured command, arguments or working directory; fixture mode returns a labelled fixture payload (`error_code: "fixture_mode"`) |
+| `POST /api/runtime/start` | ignores the request body; starts the owner-configured command from `console/data/runtime-control.json` with `shell=False`, records PID + identity in `runtime-process.json`, returns the control payload + `started: true`, `pid`, `message`; `409 control_config_error` / `409 not_configured` / `409 runtime_not_configured` / `409 already_running` (tracked or loopback endpoint already answering), `500 start_failed` (spawn error, immediate exit; values never echoed), `500 storage_error`; fixture `409 fixture_mode` |
+| `POST /api/runtime/stop` | ignores the request body; stops only the identity-matched process recorded in `runtime-process.json` — graceful ask, wait `stop_timeout_s`, then forced termination; returns the control payload + `stopped: true`, `forced`, `graceful_delivered`, `pid`, `message`; `409 not_tracked` (no record, record cleared on stale PID, or the PID now belongs to another process), `500 stop_failed` (still alive, record kept); fixture `409 fixture_mode` |
 | `GET /api/chat?model=&context=[&file=]` | chat readiness: `allowed`, `refusal`, verified `record`, `host_label` |
 | `GET /api/documents?model=&context=[&file=]` | index summary (`index`, `has_index`) + `search_config` + `min_answer_words` + `ask_allowed` / `ask_refusal` |
 | `GET /api/benchmark?model=&context=[&file=]` | saved benchmark for the model (`measured`, `result`, `label`) + `allowed` / `refusal` |
@@ -760,7 +887,7 @@ measurements on the machine.
 All `/api/*` responses are JSON (or `text/x-ndjson` for the two streaming POST routes),
 `Cache-Control: no-store`, with the same-origin CSP header. Every screen payload carries
 `data_source` (`probe` / `static` / `local` / `fixture`) and `data_source_label`; every payload
-also carries `mode` (`local` or `fixture`). In fixture mode the eight POST routes answer with a
+also carries `mode` (`local` or `fixture`). In fixture mode the ten POST routes answer with a
 labelled fixture payload (`error_code: "fixture_mode"`, `configured: false`); unknown POST paths
 answer `404 {"error": "not_found"}`.
 
@@ -771,7 +898,31 @@ cd console/core
 python -m pytest -q
 ```
 
-**605 tests** (on the win32 host 604 pass and one POSIX-only test is skipped):
+**668 tests** (on the win32 host 667 pass and one POSIX-only test is skipped):
+
+- `test_osupdates.py` — synthetic parser text only (no real command output is committed): apt
+  simulation security-pocket counting, dnf/yum check-update rows (stops at Obsoleting Packages,
+  prose lines skipped), zypper security-category rows, Windows update-cache key=value output; every
+  manager's pending and none state with the exact fixed argv and admin list/install commands;
+  unavailable cases (no manager, non-zero exit, timeout, missing lines, zypper error, unsupported
+  OS) always `count: None`, never zero; Windows cache-only query (asserts `Online = $false`,
+  ProgID assembled at run time, no installer/download calls in the query), NOSCAN, non-zero result
+  code, ERROR, missing count, no interpreter; 5-minute cache TTL and injected-runner bypass;
+  `normalize_snapshot` / `os_updates_from_machine` fallback; `watch.check_os_updates` pending /
+  none / unavailable / unsupported and the query path.
+
+- `test_runtime_control.py` — `runtime-control.json` validation (absent, valid, managed_by-only,
+  twelve invalid shapes, error text never echoes the configured command/args/cwd); payload state
+  (absent, configured without leaking command, externally managed, reachable endpoint, no
+  `runtime.json`, tracked process, stale PID reuse); start refusals (no config, no runtime, tracked
+  alive, endpoint externally answering), success argv/record/identity, spawn failure without leak,
+  immediate exit, storage error kills the child; stop refusals (no record, reused PID, stale
+  record), graceful success, timeout → forced with a fake clock, force failure keeps the record,
+  graceful not delivered forces immediately; server routes on local mode with a harmless loopback
+  child (`sys.executable -c "import time; time.sleep(30)"`): request-body command/args/cwd ignored,
+  start → control shows running/tracked → stop refuses foreign body fields and clears the record
+  and the real child is gone; no control file refuses without leak; fixture payload and 409;
+  unlicensed 403.
 
 - `test_watch.py` — watch config defaults/validation/warnings, owner-supplied advisory list parsing
   (missing/invalid/oversized/empty/skipped entries), version parsing and comparator matching,
@@ -789,7 +940,8 @@ python -m pytest -q
   notification merge/first-seen/cap, corrupt result/config tolerance, write failure, integrated
   provider+source+suggestions and advisory runs, `watch_payload`/`sample_watch_payload`,
   `WatchScheduler` (startup check, redacted error, disabled, stop, config re-read) and local
-  server routes (`/api/watch`, `/api/watch/check`, `/api/home`, storage error, scheduler start/stop).
+  server routes (`/api/watch`, `/api/watch/check`, `/api/home`, storage error, scheduler start/stop),
+  plus the sixth `os_updates` check (OK/WARNING/UNAVAILABLE/OFF) and its notification levels.
 
 - `test_licensing.py` — RFC 8032 §7.1 test vectors (sign/verify/key derivation), bad inputs, the
   embedded issuer key self-consistency, fingerprint stability and salted-only output, primary
@@ -903,7 +1055,13 @@ python -m pytest -q
   embedded `ISSUER_PUBLIC_KEY`, and `assert_no_issuer_private_key` is called by the server; the
   issuer CLI requires an explicit `--private-key` path; `licence_verifier` is absent from
   `__main__.py`; the web licence page exists with its sidebar link and every `fetch(` uses the
-  `path` variable.
+  `path` variable. v1.0.1 guards: `osupdates.py` is stdlib-only, imports no network client and
+  runs a single `subprocess.run(..., shell=False)` with the query script asserted cache-only
+  (`Online = $false`, no installer/downloader); the installer id is assembled at run time;
+  `unavailable` carries `count: None`; `runtime_control.py` is stdlib-only with `shell=False` and
+  no `os.system`, the payload section contains no `command`/`args`/`cwd` keys, the server routes
+  call `start_runtime(data_root)` / `stop_runtime(data_root)` with no body argument; the UI has the
+  runtime-control ids/buttons and the OS updates block.
 
 `tests/container_smoke.py` is a runnable check (not collected by pytest): it creates a synthetic
 data directory in a temporary folder, starts `FakeRuntime` on `127.0.0.1`, starts the real server
@@ -937,10 +1095,12 @@ console/
       product.py         static product options (needs, context limits)
       sample_data.py     ALL synthetic fixture data (clearly labelled; one place to replace)
       localdata.py       local data dir loading, file hashing/format detection, local payloads
-      runtime.py         runtime.json loading, loopback guard, streaming transport, removable switch
+      runtime.py         runtime.json loading, loopback guard, endpoint probe, streaming transport, removable switch
       recordauth.py      keyed authentication (HMAC-SHA256): key lookup, canonical JSON, apply/verify
       recheck.py         on-demand re-check of pinned files, recheck.json report, summary formatter
-      watch.py           security & model watch: local checks, owner advisories, source status, suggestions, scheduler
+      watch.py           security & model watch: local checks, owner advisories, source status, suggestions, OS updates, scheduler
+      osupdates.py       read-only OS security update check: pure parsers, fixed-argv queries, admin command text (never executed)
+      runtime_control.py start/stop the local runtime from the owner-configured runtime-control.json; process identity, PID record, forced stop
       licensing.py       offline machine-bound licence: pure-stdlib Ed25519, embedded public key, salted fingerprint, tolerance, checker, leak guard
       licence_tool.py    operator-only issuer CLI: keygen, issue (explicit --private-key path)
       docsearch.py       text-file chunking, local index, configurable BM25 + phrase-boost search, citations, RAG prompt
@@ -951,11 +1111,11 @@ console/
       __main__.py        `python -m tico_console` (+ `--recheck`, `--verify-record`)
     web/
       index.html         all twelve screens (single-page, hash routes); Home carries the watch panel; Licence sidebar link
-      app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens, watch panel, providers/settings
+      app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens, watch panel, providers/settings, runtime control card, OS updates block
       licence.html       standalone licence page (status, machine code, Check now, honest limits)
       licence.js         licence page script (GET /api/licence, POST /api/licence/check, copy machine code)
       console.css        shared styles (same palette as ../../mockups)
-    tests/               pytest suite (605 tests) + container_smoke.py (loopback stub smoke check)
+    tests/               pytest suite (668 tests) + container_smoke.py (loopback stub smoke check)
     verification/        screen captures (v0.3 + v0.4 + v0.5) and run notes (incl. container scope, providers, v1.0.0 licensing)
     pyproject.toml       metadata + pytest config (no runtime dependencies)
     LICENSE              Apache-2.0
@@ -963,6 +1123,7 @@ console/
   LICENSING.md           customer licensing guide (machine code, licence file, binding, reissue, honest limits)
   providers.example.json  placeholder-only provider config template (all disabled; never a real token)
   watch.example.json     placeholder-only watch config template (defaults; copy to console/data/watch.json)
+  runtime-control.example.json  placeholder-only runtime start/stop template (copy to console/data/runtime-control.json; never a real command)
   CHANGELOG.md           version history
   .env.example         placeholder-only environment template (not loaded by the console)
   Dockerfile           container image: non-root user, data volume, Python slim base + pytest
@@ -973,8 +1134,8 @@ console/
 
 ## Next
 
-1. Start/stop a runtime on the verified file (the console currently only talks to a runtime you
-   started) and record warm/cold start-up times in the deployment record.
+1. Record warm/cold start-up times in the deployment record for a runtime started from the console
+   (start/stop itself is built in v1.0.1 from the owner-configured `runtime-control.json`).
 2. More document formats (parsed, not just text), a learned relevance model beyond BM25 + phrase
    boost, and selectable benchmark prompts.
 3. Richer local advisory ergonomics (for example owner-side import/validation helpers) while
