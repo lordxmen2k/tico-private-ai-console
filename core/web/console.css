@@ -141,9 +141,10 @@ main{overflow:hidden;padding:16px 22px 14px;display:flex;flex-direction:column;g
 .rec-head h4{font-size:16px;margin-bottom:6px}
 .checklist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
 .checklist li{display:flex;gap:9px;align-items:flex-start}
+.checklist li>span:last-child{flex:1;min-width:0}
 .checklist .tick{width:18px;height:18px;border-radius:50%;background:var(--ok-soft);color:var(--ok);border:1px solid rgba(52,211,153,.35);display:grid;place-items:center;font-size:10.5px;font-weight:700;flex:none;margin-top:1px}
 .checklist b{display:block;font-size:12.5px;font-weight:600;line-height:1.3}
-.checklist .s{display:block;font-size:11.5px;color:var(--muted);line-height:1.35}
+.checklist .s{display:block;font-size:11.5px;color:var(--muted);line-height:1.35;overflow-wrap:anywhere}
 .blocked{border:1px solid rgba(248,113,113,.3);background:var(--bad-soft);border-radius:9px;padding:8px 10px;margin-top:12px;display:flex;flex-direction:column;gap:2px;font-size:11.5px}
 .blocked b{color:var(--bad);font-size:12px}
 .blocked span{color:var(--muted)}
