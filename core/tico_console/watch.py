@@ -1034,7 +1034,8 @@ def check_source_status(data_dir: str, machine: dict | None,
             })
             continue
         result = providers.fetch_provider_json(
-            provider, source["path"], opener=opener, now=iso
+            provider, source["path"], opener=opener, now=iso,
+            data_dir=data_dir, purpose="watch_source",
         )
         entry = dict(previous)
         entry.update({
@@ -1184,7 +1185,9 @@ def check_suggestions(data_dir: str, machine: dict | None,
             [], is_text, is_not, network=True,
         )
 
-    refreshed = providers.refresh_providers(data_dir, opener=opener, now=now)
+    refreshed = providers.refresh_providers(
+        data_dir, opener=opener, now=now, purpose="watch_suggestions"
+    )
     provider_rows = [
         row for row in (refreshed.get("providers") or [])
         if row.get("enabled") and row.get("kind") == "remote_catalog"

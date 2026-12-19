@@ -52,6 +52,10 @@ POST /api/acceptance       run the three-question acceptance test
 POST /api/verify-record    recompute a record's keyed authentication tag (HMAC-SHA256)
 GET  /api/providers        configured model providers (no token values, no network)
 POST /api/providers/refresh fetch an enabled provider's read-only catalog and cache it
+GET  /api/proof-pack       printable HTML proof pack for ?model= [&need=] [&file=]
+GET  /api/licence-ledger   model licence ledger (local inventory + owner record)
+GET  /api/boundary         boundary proof: outbound destinations from the egress log
+POST /api/boundary/acceptance run the acceptance test with every provider disabled
 
 Licence gate
 ------------
@@ -64,14 +68,17 @@ its static assets and its API (``GET /api/licence``, ``POST /api/licence/check``
 
 from __future__ import annotations
 
+import copy
+import datetime
 import json
 import os
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (
-    __version__, catalog, licensing, localdata, product, providers, recordauth,
-    runtime, runtime_control, runtime_jobs, sample_data, watch,
+    __version__, boundary, catalog, ledger, licensing, localdata, product,
+    proofpack, providers, recordauth, runtime, runtime_control, runtime_jobs,
+    sample_data, watch,
 )
 from .assess import assess
 from .probe import collect_machine, scope_from_machine
@@ -194,11 +201,14 @@ def create_server(
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", _CSP)
 
-        def _send(self, status: int, body: bytes, content_type: str) -> None:
+        def _send(self, status: int, body: bytes, content_type: str,
+                  extra_headers: dict | None = None) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self._security_headers()
+            for name, value in (extra_headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -516,6 +526,71 @@ def create_server(
                         data_root, arg("model"), file_arg=arg("file"),
                     ))
                 return self._json(200, _fixture_runtime_payload())
+            if path == "/api/licence-ledger":
+                if local:
+                    return self._json(200, ledger.ledger_payload(data_root))
+                payload = {
+                    **catalog.fixture_fields(),
+                    **copy.deepcopy(sample_data.LICENCE_LEDGER_SAMPLE),
+                    "disclaimer": ledger.DISCLAIMER,
+                }
+                return self._json(200, payload)
+            if path == "/api/boundary":
+                if local:
+                    return self._json(200, boundary.boundary_payload(data_root))
+                payload = {
+                    **catalog.fixture_fields(),
+                    **copy.deepcopy(sample_data.BOUNDARY_SAMPLE),
+                    "statements": copy.deepcopy(boundary.STATEMENTS),
+                }
+                return self._json(200, payload)
+            if path == "/api/proof-pack":
+                model_id = arg("model")
+                if not model_id:
+                    return self._not_found()
+                machine = probe_fn()
+                if local:
+                    check = localdata.check_record_payload(
+                        data_root, model_id, machine, arg("context"),
+                        file_arg=arg("file"),
+                    )
+                    deployment = runtime_jobs.deployment_payload(
+                        data_root, model_id, arg("need"), machine,
+                        arg("context"), file_arg=arg("file"),
+                    )
+                else:
+                    check = catalog.check_record(
+                        model_id, machine=machine, context_tokens=arg("context")
+                    )
+                    deployment = catalog.deployment_record(
+                        model_id, arg("need"), machine,
+                        context_tokens=arg("context"),
+                    )
+                if check is None or deployment is None:
+                    return self._not_found()
+                moment = datetime.datetime.now().astimezone()
+                generated_at = (
+                    f"{moment.day} {moment.strftime('%b %Y, %H:%M:%S')} (local)"
+                )
+                pack = proofpack.render_proof_pack(
+                    check_record=check,
+                    deployment=deployment,
+                    licence=licence_status,
+                    generated_at=generated_at,
+                    sample=not local,
+                    sample_notice=sample_data.SAMPLE_NOTICE if not local else None,
+                )
+                filename = proofpack.filename(
+                    model_id, deployment.get("record_id")
+                )
+                return self._send(
+                    200, pack.encode("utf-8"), "text/html; charset=utf-8",
+                    extra_headers={
+                        "Content-Disposition": (
+                            f'attachment; filename="{filename}"'
+                        )
+                    },
+                )
 
             if path.startswith("/api/"):
                 return self._not_found()
@@ -660,6 +735,7 @@ def create_server(
                 "/api/benchmark", "/api/acceptance", "/api/verify-record",
                 "/api/providers/refresh", "/api/watch/check",
                 "/api/runtime/start", "/api/runtime/stop",
+                "/api/boundary/acceptance",
             }
             if path not in routes:
                 return self._json(404, {"error": "not_found"})
@@ -757,6 +833,10 @@ def create_server(
                     return self._json(200, runtime_jobs.run_benchmark(data_root, body))
                 if path == "/api/acceptance":
                     return self._json(200, runtime_jobs.run_acceptance(data_root, body))
+                if path == "/api/boundary/acceptance":
+                    return self._json(200, runtime_jobs.run_acceptance(
+                        data_root, body, no_network=True
+                    ))
             except runtime_jobs.JobRefusal as refusal:
                 return self._json(refusal.status, refusal.payload())
             except runtime.RuntimeCallError as error:

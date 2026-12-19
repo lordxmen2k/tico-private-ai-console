@@ -3,6 +3,54 @@
 All notable changes to Tico Private AI Console. Version numbers match
 `tico_console.__version__`, `/api/health` and `core/pyproject.toml`.
 
+## v1.0.2 — proof pack, model licence ledger, boundary proof
+
+- **Proof pack.** One button on the Deployment record screen (`Download proof pack (HTML)`,
+  `GET /api/proof-pack?model=&need=&context=[&file=]`) turns the check record and the deployment
+  record into a single self-contained, printable HTML report sent as an attachment
+  (`proof-pack-<model>[-<record id>].html`): machine facts, the model file and its SHA-256, the
+  speed measurement, the acceptance result, the OS security update state, the licence state, the
+  date, and how to verify the keyed authentication tag (`python -m tico_console --verify-record
+  FILE` or `POST /api/verify-record`). The report has inline CSS with `@media print`, no scripts,
+  no external links or fonts, and works with no network. It carries the record's tags and says
+  plainly that a matching tag proves the record was made with the record key and has not changed
+  — **not who made it**, and not that the facts in the record are true. A blocked deployment
+  produces a pack with a prominent BLOCKED banner and acceptance NOT AVAILABLE; fixture mode
+  returns a labelled SAMPLE pack.
+- **Model licence ledger.** New screen **Model licence ledger** (`#/ledger`,
+  `GET /api/licence-ledger`) listing every model file the console knows about: name, size,
+  SHA-256 (hashed live from the file on disk and compared with `pins.json`), format, where it came
+  from, when it was added (the file's modification time on this disk, labelled as such), and the
+  licence as recorded locally. The owner records licence name, terms and whether the recorded
+  licence restricts commercial use in the git-ignored `console/data/model-licences.json`
+  (placeholder template `console/model-licences.example.json`); a plain flag reads `RESTRICTS
+  COMMERCIAL USE — as recorded by the owner`, `Recorded as not restricting commercial use` or
+  `Not recorded — the owner has not stated whether this licence restricts commercial use`. The
+  console does not fetch, read or interpret licence terms and states that nothing in the ledger
+  is legal advice. Enabled remote providers' cached licence field is shown separately and
+  labelled as the provider's statement — not checked by this console. No network request is made
+  to build the ledger.
+- **Boundary proof.** New screen **Boundary proof** (`#/boundary`, `GET /api/boundary`) listing
+  every outbound destination the console has contacted, with times, purposes, request count and
+  what was last requested, plus a plain statement of what leaves the machine and what never does.
+  The console keeps a local append-only egress log `console/data/egress-log.jsonl`: one JSON line
+  per actual request attempt the console itself makes (provider catalog refresh, watch source
+  check, watch suggestions), recording host, path (query and fragment stripped), purpose, method,
+  outcome and HTTP status — never bearer tokens, headers, prompt content or response bodies.
+  `POST /api/boundary/acceptance` runs the three-question acceptance test only when every provider
+  in `providers.json` is disabled (otherwise `409 providers_enabled`), compares the egress log
+  entry count before and after, records `no_network: {providers_enabled: 0, outbound_requests: 0,
+  verified: true, …}` in `acceptance.json`, and reaches only the loopback runtime.
+- **Tests:** `test_egress.py` (append/read/summarise, malformed lines, query stripping, provider
+  fetch logging without token/body, refusal paths not logged, watch purposes, boundary payload
+  grouping and statements, no-network acceptance refusal and zero-outbound proof, log growth
+  detection), `test_ledger.py` (owner ledger parsing, restriction flags, live hashing, provider
+  statement labels, no-network build, legal-advice disclaimer), `test_proofpack.py` (sections,
+  escaping, print CSS, no scripts/links/URLs, authentication wording, filename, blocked and sample
+  packs) and `test_records_routes.py` (routes, fixture sample labels, attachment headers, blocked
+  pack, acceptance refusal and verified run, unlicensed 403), plus new guards in
+  `test_core_rules.py`. 698 tests collected: 697 pass and one POSIX-only test is skipped on win32.
+
 ## v1.0.1 — start/stop the runtime from the console; read-only OS security update check
 
 - **Start and stop the local model runtime.** The owner configures the start command in the

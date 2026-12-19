@@ -48,7 +48,17 @@ providers are configured only in the git-ignored ``console/data/providers.json``
 no provider is enabled by default, so no outbound request is made until an owner
 enables one; enabled remote catalogs are read-only HTTPS GETs cached under
 ``console/data`` with bearer tokens read at runtime and never returned. Model
-downloads are never made. See README.md in this folder.
+downloads are never made. Every outbound request the console itself makes is
+appended to the local ``console/data/egress-log.jsonl`` (never tokens, headers,
+prompts or response bodies) and shown on the Boundary proof screen, which also
+runs the acceptance test with every provider disabled. ``ledger.py`` keeps the
+model licence ledger (local owner record only — the console does not fetch,
+read or interpret licence terms and nothing is legal advice). ``proofpack.py``
+turns a check record and the deployment record into one self-contained,
+printable HTML proof pack with inline styles only, together with each record's
+keyed authentication tag and a plain explanation that a matching tag proves the
+record was made with the record key and has not changed — not who made it.
+See README.md in this folder.
 """
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"

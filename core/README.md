@@ -1,4 +1,4 @@
-# Tico Private AI Console — core (v1.0.1: self-contained Enterprise package, runtime start/stop, read-only OS security update check, security & model watch, owner-configured model providers, honest runtime detection, container image with container-scope notice, keyed authentication, re-check, BM25 retrieval)
+# Tico Private AI Console — core (v1.0.2: self-contained Enterprise package, proof pack, model licence ledger, boundary proof, runtime start/stop, read-only OS security update check, security & model watch, owner-configured model providers, honest runtime detection, container image with container-scope notice, keyed authentication, re-check, BM25 retrieval)
 
 A Tico Internet LLC product · ticointernet.com
 
@@ -95,7 +95,7 @@ authentication failed, malformed response, HTTP error, redirect refused, token m
 tokens are read at request time from the configured environment variable or file (environment
 wins when both are set), sent only to that provider's host as `Authorization: Bearer`, and never
 returned by the API, stored in the cache, logged or included in error messages (messages are
-redacted). The twelve-screen console adds **Settings — providers** (`#/settings`) showing provider
+redacted). The console adds **Settings — providers** (`#/settings`) showing provider
 state, auth source (never the token), cached list age and refresh controls. New routes:
 `GET /api/providers`, `POST /api/providers/refresh`; `/api/catalog` gains a cache-backed
 `remote_catalogs` section.
@@ -167,10 +167,43 @@ a sixth check **OS security updates** (pending → WARNING, unavailable → UNAV
 → OFF). New routes: `GET /api/runtime/control`, `POST /api/runtime/start`,
 `POST /api/runtime/stop`.
 
+v1.0.2 adds three local-only records features. **Proof pack** (`proofpack.py`,
+`GET /api/proof-pack?model=&need=&context=[&file=]`, button **Download proof pack (HTML)** on the
+Deployment record): one self-contained printable HTML report built from the check record and the
+deployment record — machine facts, model file and SHA-256, speed measurement, acceptance result,
+OS security update state, licence state, date and how to verify the keyed authentication tag
+(`--verify-record` / `POST /api/verify-record`); inline CSS with `@media print`, no scripts, no
+external links or fonts, works offline; carries the record's tags and states plainly that a
+matching tag proves the record was made with the record key and has not changed, **not who made
+it**; sent as an HTML attachment (`proof-pack-<model>[-<record id>].html`). Blocked deployments
+produce a pack with a BLOCKED banner; fixture mode returns a labelled SAMPLE pack. **Model
+licence ledger** (`ledger.py`, `GET /api/licence-ledger`, screen `#/ledger`): local inventory of
+every model file the console knows — name, size, SHA-256 hashed live and compared with
+`pins.json`, format, source, added-at (file modification time, labelled), licence name and terms
+as recorded locally, and a plain commercial-use flag (`RESTRICTS COMMERCIAL USE`, recorded as
+not restricting, or not recorded) from the optional git-ignored
+`console/data/model-licences.json` (template `../model-licences.example.json`, format
+`tico-console-model-licences/1`); enabled remote providers' cached licence field shown
+separately as the provider's statement; the console does not fetch or interpret licence terms
+and nothing is legal advice; no network request is made to build it. **Boundary proof**
+(`egress.py`, `boundary.py`, `GET /api/boundary`, screen `#/boundary`, `POST
+/api/boundary/acceptance`): append-only local egress log `console/data/egress-log.jsonl` records
+one line per actual outbound request attempt the console itself makes (host, path with query and
+fragment stripped, purpose, method, outcome, HTTP status — never tokens, headers, prompt content
+or response bodies), grouped by destination with first/last times; plain statements of what
+leaves the machine and what never does; the no-network acceptance run requires zero enabled
+providers (else `409 providers_enabled`), compares egress log entries before and after and stores
+`no_network: {providers_enabled, providers_configured, outbound_requests, verified, …}` in
+`acceptance.json`.
+
 ## Status
 
-- **Built and tested (v1.0.1):** 668 tests collected (667 pass on the win32 host and one POSIX-only
-  test is skipped). All twelve screens remain; v1.0.1 adds the **Local runtime — start / stop**
+- **Built and tested (v1.0.2):** 698 tests collected (697 pass on the win32 host and one POSIX-only
+  test is skipped). All fourteen screens remain; v1.0.2 adds the **Model licence ledger**
+  (`#/ledger`) and **Boundary proof** (`#/boundary`) screens and the **Download proof pack (HTML)**
+  button on Deployment (three local-only records features: printable proof pack with tag-verify
+  steps, local model licence inventory with owner-recorded commercial-use flag, append-only
+  egress log with a no-network acceptance run); v1.0.1 adds the **Local runtime — start / stop**
   card on Home (owner-configured `runtime-control.json`, no command from the browser, stop only
   the process this console started), the read-only **OS security updates** check on Machine check,
   in the watch and in the check and deployment records (never installs, no admin rights, never
@@ -188,7 +221,9 @@ a sixth check **OS security updates** (pending → WARNING, unavailable → UNAV
   are never returned, the Models page remote-catalog section, and the Settings — providers screen.
   Every screen states its data source.
 - **Not built / not part of the software:** public-key signatures over records (records carry keyed
-  HMAC-SHA256 only; the pure-stdlib Ed25519 in `licensing.py` verifies licence files), starting a
+  HMAC-SHA256 only; the pure-stdlib Ed25519 in `licensing.py` verifies licence files), proving who
+  made a record or that its facts are true (a matching tag only proves the record key was used),
+  legal advice on model licences (the ledger records local notes only), starting a
   runtime without an owner-configured start command or stopping a runtime the console did not
   start, installing operating-system updates (the console only checks and shows the admin
   commands), model download (remote catalog entries are informational only; watch suggestions
@@ -199,7 +234,7 @@ a sixth check **OS security updates** (pending → WARNING, unavailable → UNAV
   `licensing.py`; the watch runs inside the console process (no separate daemon or service). The
   fixture mode shows placeholder content and labels it SAMPLE.
 - **No outbound request by default:** the server binds `127.0.0.1` unless `--host 0.0.0.0` is passed
-  for a container, answers GET/HEAD plus POST on the ten API POST routes, and sends
+  for a container, answers GET/HEAD plus POST on the eleven API POST routes, and sends
   `Content-Security-Policy: default-src 'self'; connect-src 'self'` so the browser UI can only call
   the local server. Two modules may open a connection: `runtime.py` only to loopback hosts, and
   `providers.py` only to an owner-enabled remote catalog provider from `console/data/providers.json`
@@ -264,6 +299,8 @@ console/data/
   probe.json         optional owner-supplied runtime-detection entries (label + executable)
   providers.json     optional owner-configured model providers (every provider disabled by default)
   provider-cache.json cached remote catalog lists + fetch times (written by provider refresh)
+  model-licences.json optional owner-recorded model licence terms + commercial-use flag (see model-licences.example.json)
+  egress-log.jsonl   append-only log of outbound request attempts the console itself made (host, path, purpose, outcome; never tokens or content)
   licence.json       signed offline licence for this machine (Ed25519; verified on start and on check)
   volume-id          only when binding falls back to a data-volume identity (weaker binding)
   record-key.txt     optional owner-held key for keyed authentication (HMAC-SHA256)
@@ -577,6 +614,48 @@ plus one for the network state; repeat runs update it in place and keep `first_s
 notifications are retained up to 100. Results stay on this machine — nothing is sent anywhere (no
 email, webhook or push).
 
+### `model-licences.json` (optional — owner-recorded model licence ledger)
+
+The console does not fetch, read or interpret licence terms and nothing in the ledger is legal
+advice. The owner records what the licence is and whether it restricts commercial use in the
+git-ignored `console/data/model-licences.json` (copy `console/model-licences.example.json` —
+placeholders only; format `tico-console-model-licences/1`):
+
+```json
+{
+  "version": 1,
+  "models": {
+    "local-demo-7b": {
+      "licence_name": "Your licence name",
+      "terms": "Your note or the terms text as you recorded it",
+      "restricts_commercial_use": false
+    }
+  }
+}
+```
+
+`restricts_commercial_use` is `true`, `false` or `null` (not recorded); any other value is treated
+as not recorded and reported. Models without an entry show the `catalogue.json` licence fields
+and the flag **Not recorded**. The ledger (`GET /api/licence-ledger`, screen `#/ledger`) hashes
+each model file on disk live (SHA-256 and size, compared with `pins.json`), detects the format,
+shows where the model came from, and shows the file's modification time as **Added** (labelled as
+the file modification time on this disk — the console keeps no separate added-date). Enabled
+remote providers' cached licence field is shown in a separate section labelled **Provider's
+statement — not checked by this console**. No network request is made to build the ledger.
+
+### `egress-log.jsonl` (written by the console — outbound request log)
+
+Append-only local log of every outbound request attempt the console itself makes (provider
+catalog refresh, watch source check, watch suggestions). One JSON object per line: `time`,
+`scheme`, `host`, `path` (query string and fragment stripped), `purpose`, `provider`, `method`,
+`outcome`, `http_status`. It never contains bearer tokens, request headers, prompt content or
+response bodies. `GET /api/boundary` reads the log (malformed lines are counted), groups entries
+by destination and lists the most recent 50. `POST /api/boundary/acceptance` runs the
+three-question acceptance test only when every provider in `providers.json` is disabled, compares
+the log entry count before and after, and records `no_network` in `acceptance.json` (`verified`
+is true only when no entry was added). Deleting the file resets the log; it is never sent
+anywhere.
+
 ### `catalogue.json`
 
 ```json
@@ -656,7 +735,7 @@ v1.0.0 removes the feed and any dependency on a Tico server. Home shows local st
    configured — not a public signature; anyone holding the key can produce a valid tag. Without a
    key it stays `UNAUTHENTICATED`.
 
-## The twelve screens
+## The fourteen screens
 
 | # | Screen | Route | Data source shown on screen |
 |---|---|---|---|
@@ -672,6 +751,8 @@ v1.0.0 removes the feed and any dependency on a Tico server. Home shows local st
 | 10 | Speed measurement — 3-run fixed benchmark, real timings | `#/benchmark` | **Local data** measured timings from real requests (or **synthetic fixture**) |
 | 11 | Acceptance test — three questions, UNGROUNDED and no-support marking, recorded into the deployment record | `#/acceptance` | **Local data** recorded answers + timings (or **synthetic fixture**) |
 | 12 | Settings — providers — owner-configured providers, auth source (never the token), cached catalog age and refresh | `#/settings` | **Local data** `console/data/providers.json` + `provider-cache.json` (or **synthetic fixture** notice) |
+| 13 | Model licence ledger — every known model file: size, SHA-256, format, source, added-at, locally recorded licence and commercial-use flag; provider-reported licences labelled as the provider's statement | `#/ledger` | **Local data** catalogue/pins/model files + `model-licences.json` (or **synthetic fixture**) |
+| 14 | Boundary proof — every outbound destination contacted, what never leaves the machine, the append-only egress log, and the no-network acceptance run | `#/boundary` | **Local data** `egress-log.jsonl` + `providers.json` (or **synthetic fixture**) |
 
 The Models screen also shows a **Remote catalogs** section below the local model list. It lists
 enabled remote providers with their state, cached list age and a **Refresh catalogs** button, and
@@ -807,7 +888,8 @@ measurements on the machine.
 - **Local data** (`localdata.py`): `console/data/catalogue.json`, `pins.json`, `models/`,
   optional `runtime.json`, `runtime-control.json`, `probe.json`, `providers.json`,
   `provider-cache.json`, `watch.json`, `advisories.json`, `watch-result.json`, `licence.json`,
-  `volume-id`, `record-key.txt`, `docsearch.json` and `docs/`; saved results in `index.json`,
+  `model-licences.json`, `egress-log.jsonl`, `volume-id`, `record-key.txt`, `docsearch.json`
+  and `docs/`; saved results in `index.json`,
   `benchmark.json`, `acceptance.json` and `recheck.json`; runtime control writes
   `runtime-process.json` and `runtime-process.log` when it starts the runtime. Everything in local
   mode is computed from these files. A leftover `feed.json` is ignored.
@@ -839,14 +921,25 @@ measurements on the machine.
   stdout/stderr appended to `runtime-process.log`), `stop_runtime` (only the identity-matched
   process this console started; graceful ask, `stop_timeout_s`, forced termination; `409`/`500`
   refusals never touch another process).
+- **Proof pack / licence ledger / boundary proof** (`proofpack.py`, `ledger.py`, `egress.py`,
+  `boundary.py`; stdlib only, offline): `proofpack.py` renders the self-contained printable HTML
+  report (inline `@media print` CSS, no scripts, links or external URLs, `html.escape`, the
+  tag-verify steps and the plain "proves the record was made with the record key, not who made
+  it" wording) and its attachment filename; `ledger.py` loads `model-licences.json`, hashes
+  model files live, applies the restriction flag and labels provider statements; `egress.py`
+  appends one JSON line per outbound request attempt (query/fragment stripped, never tokens,
+  headers or bodies), reads and groups entries by destination and defines the boundary
+  statements; `boundary.py` builds the boundary payload (log entries, enabled providers,
+  `outbound_possible`, statements).
 - **Local runtime modules:** `runtime.py` (config, loopback guard, transport, endpoint probe,
   removable switch), `docsearch.py` (chunking, index, BM25 + phrase-boost search, config
   validation, citations, RAG prompt), `runtime_jobs.py` (chat, documents, benchmark, acceptance,
   deployment enrichment).
 - **Synthetic fixture** (`sample_data.py`), one place, clearly labelled:
   `MODELS`, `CHECK_RECORDS`, `TEST_QUESTIONS`, `INSTALL_DATA_SUMMARY`, `DEPLOYMENT`, `PACKAGE`,
-  `WATCH_NOTIFICATIONS`, `HOME_SPARKLINE`, `OS_UPDATES_SAMPLE`, `CLIENT`; hashes and commits start
-  with `sample-`. `SAMPLE_NOTICE` is sent in every fixture API payload.
+  `WATCH_NOTIFICATIONS`, `HOME_SPARKLINE`, `OS_UPDATES_SAMPLE`, `LICENCE_LEDGER_SAMPLE`,
+  `BOUNDARY_SAMPLE`, `CLIENT`; hashes and commits start with `sample-`. `SAMPLE_NOTICE` is sent in
+  every fixture API payload.
 - **Static product options** (`product.py`): the three needs and the context-length limits —
   product copy, not fixture data.
 
@@ -854,7 +947,7 @@ measurements on the machine.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "1.0.1"}` |
+| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "1.0.2"}` |
 | `GET /api/licence` | licence status for this machine: `licensed`, `reason_code`, `reason`, `machine_code`, `binding`, `binding_label`, `weaker_binding`, `fingerprint` (salted component hashes only), `fingerprint_hash`, `licence_file`, `licence` (customer, version line, perpetual/expiry, issue date, issuer key id — never the private key), `console_version`, `product`; always available, licensed or not |
 | `POST /api/licence/check` | re-runs the licence check now (fresh fingerprint and file re-read) and returns the same status payload; always available |
 | `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "scope": <scope>, "data_source": "probe"}` — fresh probe each call; `machine.runtime_detection` is `{configured, status, reason, entries, message}` (unconfigured by default, owner entries from `console/data/probe.json` when supplied); `machine.os_updates` is the read-only OS security update snapshot (`state` pending/none/unavailable/unsupported, `count`, `summary`, `source`, `reason`, `packages`, `list_command`, `install_command`, `checked_at`; `count` is `null` when unavailable); `scope` is `{kind, label, in_container, reason, warning}` (`container` or `host`) |
@@ -882,14 +975,18 @@ measurements on the machine.
 | `POST /api/benchmark` | `{model, need, context, file}` → 3 real runs, medians, `measured: true`, saved to `benchmark.json` |
 | `POST /api/acceptance` | `{model, need, context, file, questions:[q1,q2,q3]}` → recorded questions (incl. `grounded`, `marker_only`, `answer_status`, `prose_words`, `no_support`), `min_answer_words`, `status` `recorded` or `incomplete`, saved to `acceptance.json` |
 | `POST /api/verify-record` | `{record: <check or deployment record>}` (or the record object as the body) → `{ok, status: "match" | "mismatch" | "unauthenticated", match, scheme, label, record_kind, record_id, expected_tag, computed_tag, key_source, reason}`; bad `record` field → `400 bad_request` |
+| `GET /api/licence-ledger` | local: `owner_file` (`name`, `present`, `error`, `errors`, `recorded_count`, `format`, `note`), `disclaimer`, `models` (name, size, live `sha256` and pin match, format, source, added-at from the file's modification time, `licence_name`, `terms`, `restriction` / `restriction_label`, `licence_source`, `owner_recorded`), `summary`, `provider_statements` (enabled providers' cached licence fields, each labelled as the provider's statement); fixture: labelled SAMPLE ledger |
+| `GET /api/boundary` | local: `log_file`, `log_present`, `total_entries`, `malformed_lines`, `destinations` (grouped by scheme + host with count, purposes, providers, first/last times, last request and outcome), `recent` (newest first, up to 50), `providers` (`configured`, `enabled`, `enabled_labels`, `remote_enabled`, `config_error`), `outbound_possible`, `statements` (`leaves`, `never_leaves`, `note`); fixture: labelled SAMPLE boundary |
+| `GET /api/proof-pack?model=&need=&context=[&file=]` | `text/html; charset=utf-8` attachment (`Content-Disposition: attachment; filename="proof-pack-<model>[-<record id>].html"`): self-contained printable proof pack built from the check record and deployment record; fixture: labelled SAMPLE pack; 404 unknown model or no record |
+| `POST /api/boundary/acceptance` | `{model, need, context, file, questions}` → the acceptance result with `no_network` (`requested: true`, `providers_enabled: 0`, `providers_configured`, `egress_entries_before`, `egress_entries_after`, `outbound_requests`, `verified`, `note`) saved to `acceptance.json`; any enabled provider → `409 providers_enabled`, unreadable providers file → `409 providers_config_error`; fixture `409 fixture_mode` |
 | `GET /` | the app (`web/index.html`, `app.js`, `console.css`) |
 
-All `/api/*` responses are JSON (or `text/x-ndjson` for the two streaming POST routes),
-`Cache-Control: no-store`, with the same-origin CSP header. Every screen payload carries
-`data_source` (`probe` / `static` / `local` / `fixture`) and `data_source_label`; every payload
-also carries `mode` (`local` or `fixture`). In fixture mode the ten POST routes answer with a
-labelled fixture payload (`error_code: "fixture_mode"`, `configured: false`); unknown POST paths
-answer `404 {"error": "not_found"}`.
+All `/api/*` responses are JSON (except the proof pack HTML attachment, and `text/x-ndjson` for
+the two streaming POST routes), `Cache-Control: no-store`, with the same-origin CSP header. Every
+screen payload carries `data_source` (`probe` / `static` / `local` / `fixture`) and
+`data_source_label`; every payload also carries `mode` (`local` or `fixture`). In fixture mode
+the eleven POST routes answer with a labelled fixture payload (`error_code: "fixture_mode"`,
+`configured: false`); unknown POST paths answer `404 {"error": "not_found"}`.
 
 ## Tests
 
@@ -898,7 +995,24 @@ cd console/core
 python -m pytest -q
 ```
 
-**668 tests** (on the win32 host 667 pass and one POSIX-only test is skipped):
+**698 tests** (on the win32 host 697 pass and one POSIX-only test is skipped):
+
+- `test_egress.py` — append/read/summarise with query stripping and malformed-line counting;
+  provider fetch logging without token, headers or body; token-missing and config-error paths not
+  logged; `data_dir=None` no log; watch purposes; boundary payload grouping and statements;
+  no-network acceptance refusing with any enabled provider or unreadable providers file,
+  verifying zero outbound, saving `no_network` into `acceptance.json`, and reporting
+  `verified: false` when the egress count grows.
+- `test_ledger.py` — owner ledger parsing (missing/malformed/invalid entries/flag coercion), live
+  hashing and pin compare, format/source/added-at fields, restriction flag labels, provider
+  statements labelled as the provider's statement, legal-advice disclaimer and no-network build.
+- `test_proofpack.py` — sections and escaping, inline `@media print` CSS, no scripts, links or
+  external URLs, authentication explanation wording, attachment filename, blocked pack and
+  labelled sample pack.
+- `test_records_routes.py` — `/api/licence-ledger`, `/api/boundary`, `/api/proof-pack` and
+  `POST /api/boundary/acceptance` in local and fixture mode: sample labels, attachment headers,
+  hash and tags in the pack, refusal with an enabled provider, verified zero-outbound run against
+  the loopback `FakeRuntime`, blocked pack, unlicensed 403.
 
 - `test_osupdates.py` — synthetic parser text only (no real command output is committed): apt
   simulation security-pocket counting, dnf/yum check-update rows (stops at Obsoleting Packages,
@@ -1061,7 +1175,15 @@ python -m pytest -q
   `unavailable` carries `count: None`; `runtime_control.py` is stdlib-only with `shell=False` and
   no `os.system`, the payload section contains no `command`/`args`/`cwd` keys, the server routes
   call `start_runtime(data_root)` / `stop_runtime(data_root)` with no body argument; the UI has the
-  runtime-control ids/buttons and the OS updates block.
+  runtime-control ids/buttons and the OS updates block. v1.0.2 guards: `egress.py`, `ledger.py`,
+  `boundary.py` and `proofpack.py` are stdlib-only and offline (`proofpack.py` has no `<script`,
+  `<link`, external URL or `@import`, escapes with `html.escape`, carries `@media print`, the
+  "made with the record key" / "does not prove who made" wording and the verify steps; the egress
+  append never touches tokens, auth or headers; the ledger disclaimer says it does not fetch
+  terms and is not legal advice; `run_acceptance` has `no_network: bool = False`; the server
+  routes exist with the HTML attachment header; the UI has the ledger/boundary screens, ids and
+  functions); `model-licences.example.json` is placeholder only; every screen check includes the
+  ledger and boundary banners.
 
 `tests/container_smoke.py` is a runnable check (not collected by pytest): it creates a synthetic
 data directory in a temporary folder, starts `FakeRuntime` on `127.0.0.1`, starts the real server
@@ -1101,6 +1223,10 @@ console/
       watch.py           security & model watch: local checks, owner advisories, source status, suggestions, OS updates, scheduler
       osupdates.py       read-only OS security update check: pure parsers, fixed-argv queries, admin command text (never executed)
       runtime_control.py start/stop the local runtime from the owner-configured runtime-control.json; process identity, PID record, forced stop
+      egress.py          append-only outbound request log (host, path, purpose, outcome; never tokens or content), grouping, boundary statements
+      ledger.py          model licence ledger: owner model-licences.json, live file hashes, restriction flag, provider-reported licences
+      boundary.py        boundary payload: egress entries, enabled providers, outbound_possible, statements
+      proofpack.py       self-contained printable HTML proof pack (inline print CSS, no scripts/links, tag-verify steps)
       licensing.py       offline machine-bound licence: pure-stdlib Ed25519, embedded public key, salted fingerprint, tolerance, checker, leak guard
       licence_tool.py    operator-only issuer CLI: keygen, issue (explicit --private-key path)
       docsearch.py       text-file chunking, local index, configurable BM25 + phrase-boost search, citations, RAG prompt
@@ -1110,13 +1236,13 @@ console/
       server.py          threaded localhost HTTP server: API + static + CSP, local/fixture routing
       __main__.py        `python -m tico_console` (+ `--recheck`, `--verify-record`)
     web/
-      index.html         all twelve screens (single-page, hash routes); Home carries the watch panel; Licence sidebar link
-      app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens, watch panel, providers/settings, runtime control card, OS updates block
+      index.html         all fourteen screens (single-page, hash routes); Home carries the watch panel; Model licence ledger and Boundary proof screens; Licence sidebar link
+      app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens, watch panel, providers/settings, runtime control card, OS updates block, ledger/boundary screens, proof pack button
       licence.html       standalone licence page (status, machine code, Check now, honest limits)
       licence.js         licence page script (GET /api/licence, POST /api/licence/check, copy machine code)
       console.css        shared styles (same palette as ../../mockups)
-    tests/               pytest suite (668 tests) + container_smoke.py (loopback stub smoke check)
-    verification/        screen captures (v0.3 + v0.4 + v0.5) and run notes (incl. container scope, providers, v1.0.0 licensing)
+    tests/               pytest suite (698 tests) + container_smoke.py (loopback stub smoke check)
+    verification/        screen captures (v0.3 + v0.4 + v0.5) and run notes (incl. container scope, providers, v1.0.0 licensing, v1.0.2 live checks)
     pyproject.toml       metadata + pytest config (no runtime dependencies)
     LICENSE              Apache-2.0
   LICENSE-EULA.md        Enterprise package licence (single self-contained package; 1.x updates included; offline machine-bound licence)
@@ -1124,6 +1250,7 @@ console/
   providers.example.json  placeholder-only provider config template (all disabled; never a real token)
   watch.example.json     placeholder-only watch config template (defaults; copy to console/data/watch.json)
   runtime-control.example.json  placeholder-only runtime start/stop template (copy to console/data/runtime-control.json; never a real command)
+  model-licences.example.json  placeholder-only owner model licence ledger template (copy to console/data/model-licences.json)
   CHANGELOG.md           version history
   .env.example         placeholder-only environment template (not loaded by the console)
   Dockerfile           container image: non-root user, data volume, Python slim base + pytest

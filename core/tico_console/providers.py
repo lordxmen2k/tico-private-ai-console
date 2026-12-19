@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import __version__
+from . import __version__, egress
 
 PROVIDERS_FILE = "providers.json"
 CACHE_FILE = "provider-cache.json"
@@ -570,11 +570,16 @@ def _http_error_result(code: int, token) -> dict:
     }
 
 
-def fetch_provider_catalog(provider: dict, *, opener=None, now=None) -> dict:
+def fetch_provider_catalog(provider: dict, *, opener=None, now=None,
+                           data_dir: str | None = None,
+                           purpose: str | None = None) -> dict:
     """Fetch one remote provider's catalog (read-only GET). Never raises.
 
     Returns ``{ok, status, http_status, models, error, fetched_at}``. Error
-    messages are redacted; the token never appears in any return value.
+    messages are redacted; the token never appears in any return value. When
+    ``data_dir`` is given, one entry is appended to the local egress log for
+    the request attempt (see ``egress.py``) — never for a config or token
+    refusal, because no request was attempted then.
     """
     if provider.get("kind") != "remote_catalog":
         return {
@@ -603,51 +608,62 @@ def fetch_provider_catalog(provider: dict, *, opener=None, now=None) -> dict:
         headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(url, headers=headers, method="GET")
     client = _opener() if opener is None else opener
+    attempted = False
+
+    def finish(result: dict) -> dict:
+        if attempted:
+            egress.log_provider_result(
+                data_dir, provider, url, result,
+                purpose=purpose or egress.PURPOSE_PROVIDER_CATALOG, now=now,
+            )
+        return result
+
     try:
+        attempted = True
         response = client.open(request, timeout=timeout_s)
     except urllib.error.HTTPError as error:
-        return _http_error_result(int(getattr(error, "code", 0) or 0), token)
+        return finish(_http_error_result(int(getattr(error, "code", 0) or 0), token))
     except _RedirectRefused:
-        return {
+        return finish({
             "ok": False, "status": "redirect", "http_status": None,
             "models": [],
             "error": "The provider answered with a redirect — redirects are not followed.",
-        }
+        })
     except urllib.error.URLError as error:
         reason = error.reason
         if isinstance(reason, TimeoutError):
-            return {
+            return finish({
                 "ok": False, "status": "timeout", "http_status": None,
                 "models": [],
                 "error": redact(f"Provider request timed out after {timeout_s:g} s.", token),
-            }
-        return {
+            })
+        return finish({
             "ok": False, "status": "unreachable", "http_status": None,
             "models": [],
             "error": redact(f"Provider unreachable: {reason}", token),
-        }
+        })
     except TimeoutError:
-        return {
+        return finish({
             "ok": False, "status": "timeout", "http_status": None,
             "models": [],
             "error": redact(f"Provider request timed out after {timeout_s:g} s.", token),
-        }
+        })
     except OSError as error:
-        return {
+        return finish({
             "ok": False, "status": "unreachable", "http_status": None,
             "models": [],
             "error": redact(f"Provider unreachable: {error}", token),
-        }
+        })
 
     try:
         status_code = int(getattr(response, "status", 200) or 200)
         body = response.read(MAX_RESPONSE_BYTES + 1)
     except Exception as error:  # noqa: BLE001 - network reads can fail in many ways
-        return {
+        return finish({
             "ok": False, "status": "unreachable", "http_status": None,
             "models": [],
             "error": redact(f"Provider unreachable: {error}", token),
-        }
+        })
     finally:
         close = getattr(response, "close", None)
         if callable(close):
@@ -657,43 +673,46 @@ def fetch_provider_catalog(provider: dict, *, opener=None, now=None) -> dict:
                 pass
 
     if status_code != 200:
-        return _http_error_result(status_code, token)
+        return finish(_http_error_result(status_code, token))
     if len(body) > MAX_RESPONSE_BYTES:
-        return {
+        return finish({
             "ok": False, "status": "malformed", "http_status": status_code,
             "models": [], "error": "Provider returned malformed data — response too large.",
-        }
+        })
     try:
         doc = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        return {
+        return finish({
             "ok": False, "status": "malformed", "http_status": status_code,
             "models": [], "error": "Provider returned malformed data — not valid JSON.",
-        }
+        })
     models, problem = _extract_models(doc)
     if problem:
-        return {
+        return finish({
             "ok": False, "status": "malformed", "http_status": status_code,
             "models": [], "error": problem,
-        }
-    return {
+        })
+    return finish({
         "ok": True,
         "status": "ok",
         "http_status": status_code,
         "models": models,
         "error": None,
         "fetched_at": _now_iso(now),
-    }
+    })
 
 
-def fetch_provider_json(provider: dict, path: str, *, opener=None, now=None) -> dict:
+def fetch_provider_json(provider: dict, path: str, *, opener=None, now=None,
+                        data_dir: str | None = None,
+                        purpose: str | None = None) -> dict:
     """Fetch one JSON document from an enabled provider host (read-only GET).
 
     Uses the same safety rules as ``fetch_provider_catalog``: remote_catalog
     providers only, HTTPS only, proxies disabled, redirects refused, short
     timeout, response capped, token read at request time and redacted from
     every error. Never raises. Returns ``{ok, status, http_status, doc, error,
-    fetched_at}``; a 404 is reported as ``status="not_found"``.
+    fetched_at}``; a 404 is reported as ``status="not_found"``. When
+    ``data_dir`` is given, one egress-log entry is appended for the attempt.
     """
     empty = {"ok": False, "status": "config_error", "http_status": None, "doc": None, "error": None}
     if provider.get("kind") != "remote_catalog":
@@ -714,52 +733,63 @@ def fetch_provider_json(provider: dict, path: str, *, opener=None, now=None) -> 
         headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(url, headers=headers, method="GET")
     client = _opener() if opener is None else opener
+    attempted = False
+
+    def finish(result: dict) -> dict:
+        if attempted:
+            egress.log_provider_result(
+                data_dir, provider, url, result,
+                purpose=purpose or egress.PURPOSE_PROVIDER_CATALOG, now=now,
+            )
+        return result
+
     try:
+        attempted = True
         response = client.open(request, timeout=timeout_s)
     except urllib.error.HTTPError as error:
         code = int(getattr(error, "code", 0) or 0)
         if code == 404:
-            return {
+            return finish({
                 "ok": False, "status": "not_found", "http_status": 404, "doc": None,
                 "error": "The provider answered HTTP 404 — the page no longer exists.",
-            }
+            })
         result = _http_error_result(code, token)
-        return {**result, "doc": None}
+        return finish({**result, "doc": None})
     except _RedirectRefused:
-        return {
+        return finish({
             **empty, "status": "redirect", "doc": None,
             "error": "The provider answered with a redirect — redirects are not followed.",
-        }
+        })
     except urllib.error.URLError as error:
         reason = error.reason
         if isinstance(reason, TimeoutError):
-            return {
+            return finish({
                 **empty, "status": "timeout",
                 "error": redact(f"Provider request timed out after {timeout_s:g} s.", token),
-            }
-        return {
+            })
+        return finish({
             **empty, "status": "unreachable",
             "error": redact(f"Provider unreachable: {reason}", token),
-        }
+        })
     except TimeoutError:
-        return {
+        return finish({
             **empty, "status": "timeout",
             "error": redact(f"Provider request timed out after {timeout_s:g} s.", token),
-        }
+        })
     except OSError as error:
-        return {
+        return finish({
             **empty, "status": "unreachable",
             "error": redact(f"Provider unreachable: {error}", token),
-        }
+        })
 
     try:
         status_code = int(getattr(response, "status", 200) or 200)
         body = response.read(MAX_RESPONSE_BYTES + 1)
     except Exception as error:  # noqa: BLE001 - network reads can fail in many ways
-        return {
+        return finish({
             **empty, "status": "unreachable",
             "error": redact(f"Provider unreachable: {error}", token),
-        }
+        })
     finally:
         close = getattr(response, "close", None)
         if callable(close):
@@ -769,38 +799,38 @@ def fetch_provider_json(provider: dict, path: str, *, opener=None, now=None) -> 
                 pass
 
     if status_code == 404:
-        return {
+        return finish({
             "ok": False, "status": "not_found", "http_status": 404, "doc": None,
             "error": "The provider answered HTTP 404 — the page no longer exists.",
-        }
+        })
     if status_code != 200:
         result = _http_error_result(status_code, token)
-        return {**result, "doc": None}
+        return finish({**result, "doc": None})
     if len(body) > MAX_RESPONSE_BYTES:
-        return {
+        return finish({
             **empty, "status": "malformed", "http_status": status_code, "doc": None,
             "error": "Provider returned malformed data — response too large.",
-        }
+        })
     try:
         doc = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        return {
+        return finish({
             **empty, "status": "malformed", "http_status": status_code, "doc": None,
             "error": "Provider returned malformed data — not valid JSON.",
-        }
+        })
     if not isinstance(doc, dict):
-        return {
+        return finish({
             **empty, "status": "malformed", "http_status": status_code, "doc": None,
             "error": "Provider returned malformed data — JSON is not an object.",
-        }
-    return {
+        })
+    return finish({
         "ok": True,
         "status": "ok",
         "http_status": status_code,
         "doc": doc,
         "error": None,
         "fetched_at": _now_iso(now),
-    }
+    })
 
 
 # --------------------------------------------------------------------------- #
@@ -833,7 +863,8 @@ def save_cache(data_dir: str, cache: dict) -> None:
     os.replace(tmp, path)
 
 
-def refresh_provider(data_dir: str, provider: dict, *, opener=None, now=None) -> dict:
+def refresh_provider(data_dir: str, provider: dict, *, opener=None, now=None,
+                     purpose: str | None = None) -> dict:
     """Fetch one provider and merge the result into the cache.
 
     On success the models and fetch time are replaced. On failure the previous
@@ -844,7 +875,10 @@ def refresh_provider(data_dir: str, provider: dict, *, opener=None, now=None) ->
     existing = entries.get(provider["label"])
     existing = existing if isinstance(existing, dict) else {}
     attempt = _now_iso(now)
-    result = fetch_provider_catalog(provider, opener=opener, now=now)
+    result = fetch_provider_catalog(
+        provider, opener=opener, now=now, data_dir=data_dir,
+        purpose=purpose or egress.PURPOSE_PROVIDER_CATALOG,
+    )
     if result["ok"]:
         entry = {
             "label": provider["label"],
@@ -1069,7 +1103,7 @@ def empty_catalog_payload() -> dict:
 
 
 def refresh_providers(data_dir: str | None, label: str | None = None, *,
-                      opener=None, now=None) -> dict:
+                      opener=None, now=None, purpose: str | None = None) -> dict:
     """Refresh one provider, or every enabled remote provider when label is None.
 
     Returns the updated provider payload with ``remote_catalogs`` and a
@@ -1111,7 +1145,9 @@ def refresh_providers(data_dir: str | None, label: str | None = None, *,
 
     refreshed = []
     for target in targets:
-        entry = refresh_provider(data_dir, target, opener=opener, now=now)
+        entry = refresh_provider(
+            data_dir, target, opener=opener, now=now, purpose=purpose
+        )
         refreshed.append({
             "label": target["label"],
             "status": entry["status"],

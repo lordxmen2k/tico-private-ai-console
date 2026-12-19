@@ -258,6 +258,65 @@ under the git-ignored `console/data/local-run/`; none are committed. The tempora
 was deleted after the run. No real command output is committed: unit tests use synthetic text only.
 The unit suite in the worktree: **667 passed, 1 skipped** (668 tests).
 
+## v1.0.2 — proof pack, model licence ledger, boundary proof (19 Dec 2026)
+
+Live checks on the worktree build (port 8791 against the same git-ignored `console/data`; a second
+temporary data directory on port 8792 with a loopback stub runtime and zero enabled providers):
+
+- **Version on 8791.** `GET /api/health` returned `version: "1.0.2"`.
+- **Model licence ledger on 8791.** `GET /api/licence-ledger` returned `data_source: "local"`,
+  `sample: false`, `owner_file.present: false` with the note pointing at
+  `model-licences.example.json`, and two model rows hashed live from disk (64-character SHA-256
+  matching the pin in `pins.json`, format GGUF, source label "Local file — no provider source
+  recorded", added-at from the file's modification time labelled as such, licence name taken from
+  `catalogue.json`, restriction "Not recorded — the owner has not stated whether this licence
+  restricts commercial use"). `provider_statements` listed the one enabled provider and its 30
+  cached catalog models, every row labelled "Provider's statement — not checked by this
+  console" with licence "not stated" where the provider reported none. The disclaimer states the
+  console does not fetch, read or interpret licence terms and that nothing is legal advice.
+- **Boundary proof on 8791.** The enabled provider's startup watch refresh made one read-only
+  HTTPS GET (purpose `watch_suggestions`, outcome ok, HTTP 200); `GET /api/boundary` showed
+  `total_entries: 1`, one destination (scheme https, 1 request), `providers.enabled: 1`,
+  `outbound_possible: true`, and statements for what leaves and what never leaves the machine.
+  The log line holds only `time`, `scheme`, `host`, `path`, `purpose`, `provider`, `method`,
+  `outcome`, `http_status` — no query string, token, header or body. `POST
+  /api/boundary/acceptance` with the real data directory answered `409 providers_enabled` (the
+  provider stays enabled), added no egress entry and recorded nothing; `providers.json` was not
+  touched.
+- **Proof pack on 8791.** `GET /api/proof-pack?model=local-demo-7b&need=documents&context=8000`
+  answered `200 text/html; charset=utf-8` with
+  `Content-Disposition: attachment; filename="proof-pack-local-demo-7b-DR-LOCAL-20261219-c6b8a4ea.html"`
+  (30,385 bytes): no `<script`, no `<link`, no external URL, no `@import`, inline `@media print`
+  CSS, the "made with the record key" and "does not prove who made" wording, the tag-verify steps
+  and the AUTHENTICATED record block.
+- **No-network acceptance on the temporary instance (port 8792).** With a temporary data
+  directory (licence, catalogue, pins, model files and docs copied; a synthetic
+  `model-licences.json` recording one model as restricting commercial use; no `providers.json`;
+  a loopback stub runtime) `GET /api/licence-ledger` showed `owner_file.present: true`,
+  `recorded_count: 1` and `summary: {total: 2, restricts: 1, does_not_restrict: 0, not_recorded: 1}`.
+  Document indexing returned 3 indexed / 3 skipped. `POST /api/boundary/acceptance` answered
+  `200`, status `recorded`, with `no_network: {requested: true, providers_enabled: 0,
+  providers_configured: 0, egress_entries_before: 0, egress_entries_after: 0, outbound_requests:
+  0, verified: true}`; the stub runtime received exactly 3 calls, no `egress-log.jsonl` was
+  created, the saved `acceptance.json` carried the same `no_network.verified: true`, and
+  `GET /api/boundary` afterwards showed `total_entries: 0`, `providers.enabled: 0`,
+  `outbound_possible: false`. The temporary directory was deleted after the run.
+- **Headless browser on 8791.** The sidebar shows **Model licence ledger** and **Boundary proof**
+  under Records; the ledger screen shows the REAL LOCAL DATA banner, the summary, both model
+  cards (size, SHA-256 with pin match, format, source, added-at, licence, commercial-use flag,
+  recorded by) and the provider-reported licences card (bounded to 38vh with its own scroll, each
+  row labelled as the provider's statement); the boundary screen shows the never-leaves and
+  leaves statements, the destination card with the logged request, the recent-requests line, the
+  no-network acceptance card with the honest status "1 provider(s) enabled — disable them in
+  console/data/providers.json to run the no-network test", and the egress log footer; Deployment
+  shows the **Download proof pack (HTML)** button; no page errors. A layout overlap found in the
+  first pass (the long provider-reported card squeezing the model list) was fixed in
+  `console.css` and re-checked.
+
+Captures from this run (`v102-ledger.png`, `v102-boundary.png`, `v102-ledger-models.png`) contain
+real host and provider data and stay under the git-ignored `console/data/local-run/`; none are
+committed. The unit suite in the worktree: **697 passed, 1 skipped** (698 tests).
+
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 
 The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic

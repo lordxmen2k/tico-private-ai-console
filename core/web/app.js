@@ -7,7 +7,7 @@
   const STORAGE_KEY = "tico.console.v03.state";
   const ROUTES = [
     "check", "need", "models", "check-record", "install", "deployment", "home",
-    "chat", "documents", "benchmark", "acceptance", "settings",
+    "chat", "documents", "benchmark", "acceptance", "settings", "ledger", "boundary",
   ];
   const TITLES = {
     check: "Step 1 of 6 — Machine check",
@@ -22,6 +22,8 @@
     benchmark: "Local runtime — Speed measurement",
     acceptance: "Local runtime — Acceptance test",
     settings: "Settings — model providers",
+    ledger: "Records — Model licence ledger",
+    boundary: "Records — Boundary proof",
   };
   const BANNERS = {
     check: "bannerCheck",
@@ -36,6 +38,8 @@
     benchmark: "bannerBench",
     acceptance: "bannerAccept",
     settings: "bannerSettings",
+    ledger: "bannerLedger",
+    boundary: "bannerBoundary",
   };
   const SAMPLE_HOST = "Sample client · Northwind Trading Co. · M-0000 (sample)";
 
@@ -75,6 +79,9 @@
   let providersBusy = false;
   let runtimeControlData = null;
   let runtimeControlBusy = false;
+  let ledgerData = null;
+  let boundaryData = null;
+  let boundaryAcceptBusy = false;
 
   function defaultState() {
     return { need: "documents", model: null, context: 8000, installed: false, file: null };
@@ -618,6 +625,8 @@
       benchmark: Boolean(state.installed),
       acceptance: Boolean(state.installed),
       settings: false,
+      ledger: false,
+      boundary: false,
     };
     for (const link of document.querySelectorAll("#nav a.step")) {
       const r = link.dataset.route;
@@ -3274,6 +3283,259 @@
   }
 
   // ------------------------------------------------------------------ //
+  // Records — model licence ledger
+  // ------------------------------------------------------------------ //
+
+  function renderLedger(data) {
+    const summaryNode = $("ledgerSummary");
+    const modelsNode = $("ledgerModels");
+    const providersNode = $("ledgerProviders");
+    clear(modelsNode);
+    clear(providersNode);
+    const s = data.summary || {};
+    let summary = (s.total || 0) + " model file(s) in the catalogue · " +
+      (s.restricts || 0) + " recorded as restricting commercial use · " +
+      (s.does_not_restrict || 0) + " recorded as not restricting · " +
+      (s.not_recorded || 0) + " not recorded" +
+      (s.missing_files ? " · " + s.missing_files + " file(s) missing on disk" : "") + ".";
+    const ownerFile = data.owner_file || {};
+    if (ownerFile.note) summary += " " + ownerFile.note;
+    if (ownerFile.error) summary += " " + ownerFile.error;
+    summaryNode.textContent = summary;
+
+    const models = data.models || [];
+    if (!models.length) {
+      modelsNode.appendChild(el("div", "empty-state",
+        data.catalogue_error || "No model file is listed in console/data/catalogue.json."));
+    }
+    for (const model of models) {
+      const card = el("div", "ledger-model");
+      const head = el("div", "ledger-head");
+      const name = el("div");
+      name.appendChild(el("b", null, model.name + " · " + model.quant));
+      name.appendChild(el("div", "small dim mono", model.id));
+      head.appendChild(name);
+      const kind = model.restriction === "restricts" ? "bad"
+        : (model.restriction === "does_not_restrict" ? "ok" : "warn");
+      const pillText = model.restriction === "restricts" ? "RESTRICTS COMMERCIAL USE"
+        : (model.restriction === "does_not_restrict" ? "RECORDED: NO RESTRICTION" : "NOT RECORDED");
+      head.appendChild(pill(pillText, kind));
+      card.appendChild(head);
+
+      const shaNodes = [el("span", "mono", model.sha256 || "— not computed")];
+      if (model.sha256_matches_pin === true) shaNodes.push(" — matches the pin in pins.json");
+      else if (model.sha256_matches_pin === false) shaNodes.push(" — DOES NOT match the pin in pins.json");
+      const kv = el("div", "kv tight");
+      kvRows(kv, [
+        ["File", [model.file + (model.file_exists ? "" : " (missing on disk)")]],
+        ["Size", [model.size_label || "—"]],
+        ["SHA-256", shaNodes],
+        ["Expected pin", [el("span", "mono", model.sha256_pin || "none in pins.json")]],
+        ["Format", [model.format_detail || model.format || "—"]],
+        ["Where it came from", [model.source_label || "—"]],
+        ["Added", [model.added_at_label
+          ? model.added_at_label + " (" + (model.added_at_source || "file modification time") + ")"
+          : "— not available (file missing on disk)"]],
+        ["Licence name", [model.licence_name || "Not stated"]],
+        ["Terms (as recorded)", [model.terms || "— not recorded"]],
+        ["Commercial use", [model.restriction_label || "Not recorded"]],
+        ["Recorded by", [model.licence_source || "—"]],
+      ]);
+      card.appendChild(kv);
+      modelsNode.appendChild(card);
+    }
+
+    const statements = data.provider_statements || {};
+    const statementRows = statements.models || [];
+    if (!(statements.providers || []).length) {
+      providersNode.appendChild(el("div", "empty-state",
+        "No provider is enabled — no provider-reported licence is shown."));
+    } else if (!statementRows.length) {
+      providersNode.appendChild(el("div", "empty-state",
+        "A provider is enabled but no catalog is cached yet — press Refresh catalogs on the Models or Settings screen."));
+    } else {
+      const list = el("div", "ledger-statements");
+      for (const row of statementRows) {
+        const item = el("div", "ledger-statement");
+        item.appendChild(el("b", null, row.model_id));
+        item.appendChild(el("div", "small dim", row.provider + " — " + row.statement_label));
+        item.appendChild(el("div", null, "Licence reported: " + (row.licence || "not stated")));
+        list.appendChild(item);
+      }
+      providersNode.appendChild(list);
+    }
+    if (statements.notice) providersNode.appendChild(el("div", "list-note", statements.notice));
+    $("ledgerFoot").textContent = data.disclaimer || "";
+  }
+
+  async function showLedger() {
+    const data = await api("/api/licence-ledger");
+    ledgerData = data;
+    if (data.mode) appMode = data.mode;
+    setBanner("ledger", data,
+      "local inventory computed from console/data (catalogue.json, pins.json, model-licences.json and the model files on disk); the console does not fetch or interpret licence terms and nothing here is legal advice.");
+    renderLedger(data);
+    updateChrome("ledger");
+  }
+
+  // ------------------------------------------------------------------ //
+  // Records — boundary proof
+  // ------------------------------------------------------------------ //
+
+  function renderBoundary(data) {
+    const never = $("boundaryNever");
+    const leaves = $("boundaryLeaves");
+    clear(never);
+    clear(leaves);
+    const statements = data.statements || {};
+    for (const text of statements.never_leaves || []) never.appendChild(el("li", null, text));
+    for (const text of statements.leaves || []) leaves.appendChild(el("li", null, text));
+    $("boundaryNote").textContent = statements.note || "";
+
+    const providers = data.providers || {};
+    let summary = (data.total_entries || 0) + " outbound request(s) logged · " +
+      (data.destinations || []).length + " destination(s) · " +
+      (providers.enabled || 0) + " provider(s) enabled";
+    if (providers.enabled_labels && providers.enabled_labels.length) {
+      summary += " (" + providers.enabled_labels.join(", ") + ")";
+    }
+    if (data.malformed_lines) summary += " · " + data.malformed_lines + " unreadable log line(s)";
+    if (data.log_error) summary += " " + data.log_error;
+    $("boundarySummary").textContent = summary + ".";
+
+    const dests = $("boundaryDestinations");
+    clear(dests);
+    const destinations = data.destinations || [];
+    if (!destinations.length) {
+      dests.appendChild(el("div", "empty-state",
+        "No outbound destination has been contacted — the egress log is empty."));
+    }
+    for (const dest of destinations) {
+      const card = el("div", "ledger-model");
+      const head = el("div", "ledger-head");
+      head.appendChild(el("b", null, dest.host));
+      head.appendChild(pill(dest.count + " request(s)", "acc"));
+      card.appendChild(head);
+      const kv = el("div", "kv tight");
+      kvRows(kv, [
+        ["Scheme", [dest.scheme || "https"]],
+        ["Purposes", [(dest.purposes || []).join(", ") || "—"]],
+        ["Providers", [(dest.providers || []).join(", ") || "—"]],
+        ["First / last", [(dest.first_at_label || dest.first_at) + " → " + (dest.last_at_label || dest.last_at)]],
+        ["Last request", [dest.last_method + " " + dest.scheme + " " + dest.host + dest.last_path]],
+        ["Last outcome", [dest.last_outcome + (dest.last_http_status ? " (HTTP " + dest.last_http_status + ")" : "")]],
+      ]);
+      card.appendChild(kv);
+      dests.appendChild(card);
+    }
+
+    const recentNode = $("boundaryRecent");
+    const recent = data.recent || [];
+    recentNode.textContent = recent.length
+      ? "Most recent requests (newest first): " + recent.map((item) =>
+        (item.time_label || item.time) + " · " + item.method + " " + item.host + item.path +
+        " · " + (item.purpose_label || item.purpose) + " · " + item.outcome +
+        (item.http_status ? " (HTTP " + item.http_status + ")" : "")
+      ).join(" | ")
+      : "";
+    $("boundaryFoot").textContent =
+      "Egress log: console/data/" + (data.log_file || "egress-log.jsonl") +
+      (data.log_present ? " (present)" : " (empty — no outbound request has been made)") + ".";
+  }
+
+  async function showBoundary() {
+    const data = await api("/api/boundary");
+    boundaryData = data;
+    if (data.mode) appMode = data.mode;
+    setBanner("boundary", data,
+      "read from the local append-only egress log (console/data/egress-log.jsonl) and console/data/providers.json; nothing is sent anywhere by this screen.");
+    renderBoundary(data);
+    const inputs = [$("boundaryQ1"), $("boundaryQ2"), $("boundaryQ3")];
+    const source = [$("acceptQ1"), $("acceptQ2"), $("acceptQ3")];
+    inputs.forEach((input, index) => {
+      if (input.value === "" && source[index] && source[index].value.trim()) {
+        input.value = source[index].value.trim();
+      }
+    });
+    const providers = data.providers || {};
+    $("boundaryAcceptStatus").textContent = providers.config_error
+      ? "Provider configuration could not be read — " + providers.config_error
+      : providers.enabled
+        ? providers.enabled + " provider(s) enabled — disable them in console/data/providers.json to run the no-network test."
+        : "All providers are disabled — ready to run the no-network test.";
+    updateChrome("boundary");
+  }
+
+  async function runBoundaryAcceptance() {
+    if (boundaryAcceptBusy) return;
+    const questions = [
+      $("boundaryQ1").value.trim(), $("boundaryQ2").value.trim(), $("boundaryQ3").value.trim(),
+    ];
+    if (questions.some((q) => !q)) {
+      $("boundaryAcceptStatus").textContent = "Enter all three questions before running the test.";
+      return;
+    }
+    if (!state.model) {
+      $("boundaryAcceptStatus").textContent = "No model selected — pick a model and verify its file first.";
+      return;
+    }
+    boundaryAcceptBusy = true;
+    const btn = $("boundaryAcceptRun");
+    btn.disabled = true;
+    btn.textContent = "Running 3 questions…";
+    $("boundaryAcceptStatus").textContent =
+      "Running with every provider disabled — checking the egress log before and after.";
+    try {
+      const data = await apiPost("/api/boundary/acceptance", {
+        model: state.model,
+        need: state.need,
+        context: state.context,
+        file: state.file,
+        questions: questions,
+      });
+      const noNet = data.no_network || {};
+      const head = data.ok
+        ? "RECORDED"
+        : "INCOMPLETE — not every question was answered with prose that carries a citation";
+      $("boundaryAcceptResult").textContent = head +
+        " · providers enabled: " + (noNet.providers_enabled === undefined ? 0 : noNet.providers_enabled) +
+        " · outbound requests during the run: " + (noNet.outbound_requests === undefined ? "?" : noNet.outbound_requests) +
+        " (" + (noNet.verified
+          ? "verified — the egress log did not grow"
+          : "NOT verified — the egress log grew during the run") + "). " + (noNet.note || "");
+      $("boundaryAcceptStatus").textContent = data.ok
+        ? "Recorded — three answers with prose, citations and timings; no outbound request was made."
+        : "Recorded incomplete — see the result below; no retry was made.";
+      try {
+        const fresh = await api("/api/boundary");
+        boundaryData = fresh;
+        setBanner("boundary", fresh,
+          "read from the local append-only egress log (console/data/egress-log.jsonl) and console/data/providers.json; nothing is sent anywhere by this screen.");
+        renderBoundary(fresh);
+      } catch (_refreshErr) {
+        // the result above is already shown; refresh is best-effort
+      }
+    } catch (error) {
+      const payload = error.payload || {};
+      const message = payload.error || payload.refusal || error.message || "the acceptance test failed";
+      $("boundaryAcceptResult").textContent = "Refused — " + message;
+      $("boundaryAcceptStatus").textContent = "Not recorded — " + message;
+    } finally {
+      boundaryAcceptBusy = false;
+      btn.textContent = "Run acceptance test with all providers disabled";
+      btn.disabled = false;
+    }
+  }
+
+  function downloadProofPack() {
+    if (!state.model) {
+      $("deploymentFoot").textContent = "No model selected — nothing to pack.";
+      return;
+    }
+    window.location.assign("/api/proof-pack?" + runtimeParams().toString());
+  }
+
+  // ------------------------------------------------------------------ //
   // routing
   // ------------------------------------------------------------------ //
 
@@ -3311,6 +3573,8 @@
       else if (route === "benchmark") await showBenchmark();
       else if (route === "acceptance") await showAcceptance();
       else if (route === "settings") await showSettings();
+      else if (route === "ledger") await showLedger();
+      else if (route === "boundary") await showBoundary();
       updateChrome(route);
     } catch (error) {
       const target = {
@@ -3325,6 +3589,8 @@
         benchmark: "benchResults",
         acceptance: "acceptResults",
         settings: "providersList",
+        ledger: "ledgerModels",
+        boundary: "boundaryDestinations",
       }[route];
       if (target) showScreenError(target, error);
     }
@@ -3387,6 +3653,7 @@
       location.hash = "#/deployment";
     });
 
+    $("proofPackBtn").addEventListener("click", downloadProofPack);
     $("exportPdf").addEventListener("click", () => { window.print(); });
     $("openConsole").addEventListener("click", () => { location.hash = "#/home"; });
 
@@ -3442,6 +3709,9 @@
       runAcceptance().catch((error) => showScreenError("acceptResults", error));
     });
     $("acceptOpenDeploy").addEventListener("click", () => { location.hash = "#/deployment"; });
+    $("boundaryAcceptRun").addEventListener("click", () => {
+      runBoundaryAcceptance().catch((error) => showScreenError("boundaryDestinations", error));
+    });
 
     $("refreshProviders").addEventListener("click", () => {
       refreshProviders().catch((error) => {

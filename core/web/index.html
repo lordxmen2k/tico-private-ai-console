@@ -28,6 +28,9 @@
       <a class="step" data-route="acceptance" href="#/acceptance"><span class="n">A</span>Acceptance test</a>
       <div class="label" style="margin-top:10px">Providers</div>
       <a class="step" data-route="settings" href="#/settings"><span class="n">⚙</span>Settings — providers</a>
+      <div class="label" style="margin-top:10px">Records</div>
+      <a class="step" data-route="ledger" href="#/ledger"><span class="n">R</span>Model licence ledger</a>
+      <a class="step" data-route="boundary" href="#/boundary"><span class="n">B</span>Boundary proof</a>
       <div class="label" style="margin-top:10px">Licence</div>
       <a class="step" href="/licence"><span class="n">L</span>Licence</a>
     </nav>
@@ -249,6 +252,7 @@
       <div class="foot">
         <span class="muted small" id="deploymentFoot"></span>
         <div class="btns">
+          <button class="btn ghost" id="proofPackBtn" type="button">Download proof pack (HTML)</button>
           <button class="btn ghost" id="exportPdf" type="button">Export PDF</button>
           <button class="btn" id="openConsole" type="button">Open the console</button>
         </div>
@@ -462,6 +466,74 @@
         <div class="btns">
           <button class="btn" id="refreshAllProviders" type="button">Refresh enabled catalogs</button>
         </div>
+      </div>
+    </section>
+
+    <!-- ================= Records — model licence ledger ================= -->
+    <section class="screen" data-screen="ledger" hidden>
+      <div class="head">
+        <h2>Model licence ledger</h2>
+        <p class="lead">A local inventory of every model file this console knows about: name, size, SHA-256, format, where it came from, when it was added, and the licence as recorded on this machine. The console does not fetch or interpret licence terms — nothing here is legal advice.</p>
+      </div>
+      <div class="source-banner" id="bannerLedger"></div>
+      <section class="card grow">
+        <h3>Model files on this machine</h3>
+        <div class="list-note" id="ledgerSummary"></div>
+        <div id="ledgerModels"><div class="empty-state">Reading the ledger…</div></div>
+      </section>
+      <section class="card">
+        <h3>Provider-reported licences</h3>
+        <p class="small dim">Only shown for providers the owner has enabled. These are the provider's statement and are not checked by this console.</p>
+        <div id="ledgerProviders"></div>
+      </section>
+      <div class="foot">
+        <span class="muted small" id="ledgerFoot"></span>
+      </div>
+    </section>
+
+    <!-- ================= Records — boundary proof ================= -->
+    <section class="screen" data-screen="boundary" hidden>
+      <div class="head">
+        <h2>Boundary proof</h2>
+        <p class="lead">Every outbound destination this console has contacted, what was requested, and what never leaves this machine. The console keeps its own append-only egress log and makes no request at all when no provider is enabled.</p>
+      </div>
+      <div class="source-banner" id="bannerBoundary"></div>
+      <div class="cols a grow">
+        <section class="card">
+          <h3>What never leaves this machine</h3>
+          <ul class="boundary-list" id="boundaryNever"></ul>
+        </section>
+        <section class="card">
+          <h3>What leaves this machine</h3>
+          <ul class="boundary-list" id="boundaryLeaves"></ul>
+          <div class="note-box" id="boundaryNote"></div>
+        </section>
+      </div>
+      <section class="card">
+        <h3>Outbound destinations</h3>
+        <div class="list-note" id="boundarySummary"></div>
+        <div id="boundaryDestinations"></div>
+        <div class="list-note" id="boundaryRecent"></div>
+      </section>
+      <section class="card" id="boundaryAcceptCard">
+        <h3>No-network acceptance test</h3>
+        <p class="small dim">Runs the three-question acceptance test with every provider disabled and checks that the local egress log gains no entry. The runtime is reached on its loopback address only.</p>
+        <div class="accept-inputs">
+          <label class="small muted" for="boundaryQ1">Question 1</label>
+          <input id="boundaryQ1" class="text-input" type="text" autocomplete="off" spellcheck="false">
+          <label class="small muted" for="boundaryQ2">Question 2</label>
+          <input id="boundaryQ2" class="text-input" type="text" autocomplete="off" spellcheck="false">
+          <label class="small muted" for="boundaryQ3">Question 3</label>
+          <input id="boundaryQ3" class="text-input" type="text" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="verify-controls" style="margin:10px 0 6px">
+          <button class="btn sm" id="boundaryAcceptRun" type="button">Run acceptance test with all providers disabled</button>
+          <span class="small dim" id="boundaryAcceptStatus"></span>
+        </div>
+        <div class="note-box" id="boundaryAcceptResult"></div>
+      </section>
+      <div class="foot">
+        <span class="muted small" id="boundaryFoot"></span>
       </div>
     </section>
 

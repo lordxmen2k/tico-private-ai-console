@@ -244,14 +244,14 @@ def test_web_ui_states_data_source_on_every_screen():
     index = (WEB / "index.html").read_text(encoding="utf-8")
     routes = (
         "check", "need", "models", "check-record", "install", "deployment", "home",
-        "chat", "documents", "benchmark", "acceptance", "settings",
+        "chat", "documents", "benchmark", "acceptance", "settings", "ledger", "boundary",
     )
     for route in routes:
         assert f'data-screen="{route}"' in index, route
     for banner in ("bannerCheck", "bannerNeed", "bannerModels", "bannerRecord",
                    "bannerInstall", "bannerDeployment", "bannerHome",
                    "bannerChat", "bannerDocs", "bannerBench", "bannerAccept",
-                   "bannerSettings"):
+                   "bannerSettings", "bannerLedger", "bannerBoundary"):
         assert f'id="{banner}"' in index, banner
     assert 'id="sourceChip"' in index
     assert 'id="runtimeChip"' in index
@@ -579,3 +579,91 @@ def test_web_ui_has_runtime_control_and_os_update_copy():
         assert needle in js, needle
     assert "Start runtime" in index and "Stop runtime" in index
     assert ".os-updates" in css and ".cmd-block" in css
+
+
+# --------------------------------------------------------------------------- #
+# v1.0.2 — proof pack, model licence ledger, boundary proof
+# --------------------------------------------------------------------------- #
+
+def test_proofpack_ledger_boundary_egress_are_stdlib_only_and_offline():
+    for name in ("egress.py", "ledger.py", "boundary.py", "proofpack.py"):
+        path = PACKAGE / name
+        imported = _imports(path)
+        assert imported & FORBIDDEN_NET_IMPORTS == set(), (name, imported)
+        assert not any(
+            item.startswith("urllib") and item != "urllib.parse"
+            for item in imported
+        ), (name, imported)
+    proof = (PACKAGE / "proofpack.py").read_text(encoding="utf-8")
+    assert "print(" not in proof
+    for forbidden in ("<script", "<link", "http://", "https://", "@import", "url("):
+        assert forbidden not in proof, forbidden
+    assert "html.escape" in proof
+    assert "made with the record key" in proof
+    assert "does not prove who made" in proof
+    assert "--verify-record" in proof and "/api/verify-record" in proof
+    assert "@media print" in proof
+    egress_source = (PACKAGE / "egress.py").read_text(encoding="utf-8")
+    append_part = egress_source.split("def append(", 1)[1].split(
+        "def log_provider_result(", 1
+    )[0].lower()
+    assert "token" not in append_part
+    assert "auth" not in append_part
+    assert "header" not in append_part
+    assert 'EGRESS_FILE = "egress-log.jsonl"' in egress_source
+    assert "append-only" in egress_source.lower() or "appended" in egress_source
+    ledger_source = (PACKAGE / "ledger.py").read_text(encoding="utf-8")
+    assert "is legal advice" in ledger_source
+    assert "does not fetch" in ledger_source
+    assert "RESTRICTS COMMERCIAL USE" in ledger_source
+    assert 'LEDGER_FILE = "model-licences.json"' in ledger_source
+    boundary_source = (PACKAGE / "boundary.py").read_text(encoding="utf-8")
+    assert "STATEMENTS" in boundary_source and "egress" in boundary_source
+    assert "never_leaves" in egress_source and "leaves" in egress_source
+    jobs = (PACKAGE / "runtime_jobs.py").read_text(encoding="utf-8")
+    assert "no_network: bool = False" in jobs
+    assert "providers_enabled" in jobs
+    server = (PACKAGE / "server.py").read_text(encoding="utf-8")
+    for route in ('"/api/proof-pack"', '"/api/licence-ledger"', '"/api/boundary"',
+                  '"/api/boundary/acceptance"'):
+        assert route in server, route
+    assert "no_network=True" in server
+    assert "Content-Disposition" in server and "attachment; filename=" in server
+    providers_source = (PACKAGE / "providers.py").read_text(encoding="utf-8")
+    assert "egress.log_provider_result" in providers_source
+    assert "data_dir: str | None = None" in providers_source
+
+
+def test_web_ui_has_ledger_boundary_and_proof_pack_controls():
+    index = (WEB / "index.html").read_text(encoding="utf-8")
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    css = (WEB / "console.css").read_text(encoding="utf-8")
+    for route in ("ledger", "boundary"):
+        assert f'data-screen="{route}"' in index, route
+        assert f'data-route="{route}"' in index, route
+    for needle in ("bannerLedger", "bannerBoundary", "ledgerModels", "ledgerProviders",
+                   "ledgerSummary", "boundaryNever", "boundaryLeaves",
+                   "boundaryDestinations", "boundarySummary", "boundaryAcceptRun",
+                   "boundaryAcceptStatus", "boundaryAcceptResult", "proofPackBtn"):
+        assert f'id="{needle}"' in index, needle
+    for needle in ('"/api/licence-ledger"', '"/api/boundary"',
+                   '"/api/proof-pack?"', '"/api/boundary/acceptance"',
+                   "renderLedger", "renderBoundary", "runBoundaryAcceptance",
+                   "downloadProofPack", "proofPackBtn"):
+        assert needle in js, needle
+    assert "is legal advice" in index
+    assert "provider's statement" in index
+    assert ".boundary-list" in css and ".ledger-model" in css
+    fetch_calls = re.findall(r"fetch\(([^,)]+)", js)
+    assert fetch_calls and all(call.strip() == "path" for call in fetch_calls)
+
+
+def test_model_licences_example_is_placeholder_only():
+    example = CORE.parent / "model-licences.example.json"
+    text = example.read_text(encoding="utf-8")
+    doc = json.loads(text)
+    assert doc["version"] == 1 and isinstance(doc["models"], dict) and doc["models"]
+    for entry in doc["models"].values():
+        assert "EXAMPLE" in entry["licence_name"]
+        assert entry["restricts_commercial_use"] is None
+    assert "G:\\\\" not in text and "C:\\\\" not in text

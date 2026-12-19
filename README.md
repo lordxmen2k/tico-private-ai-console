@@ -1,4 +1,4 @@
-# Tico Private AI Console — Enterprise package (v1.0.1)
+# Tico Private AI Console — Enterprise package (v1.0.2)
 
 *A Tico Internet LLC product — ticointernet.com.*
 
@@ -16,8 +16,8 @@ API; every other screen and API route answers `403 unlicensed`.
 
 | Folder | Licence | Contents | Distributed |
 |---|---|---|---|
-| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) for source files carrying `SPDX-License-Identifier: Apache-2.0`; package terms in [`LICENSE-EULA.md`](LICENSE-EULA.md) | The console application: live machine probe + readiness with honest runtime detection (unconfigured unless `console/data/probe.json` is supplied), owner-configured model providers (every provider disabled by default; read-only HTTPS catalog caching with runtime bearer tokens), the twelve-screen console, the local **security & model watch** (scheduled check + **Check now**), **start/stop of the local model runtime** from Home (owner-configured `console/data/runtime-control.json`; the API never takes a command from the browser and stops only the process it started), a **read-only OS security update check** (`N security updates pending` plus the exact admin commands; never installs, no admin rights, never reboots), real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), **offline machine-bound licence verification** (Ed25519, `console/data/licence.json`, licence page at `/licence`), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image with container-scope notice, labelled synthetic fixture fallback, tests | Yes — part of the single package |
-| [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional `runtime.json`, optional `runtime-control.json` (owner start/stop config), `runtime-process.json` + `runtime-process.log` (written when the console starts the runtime), optional `probe.json`, optional `providers.json`, provider cache, optional `watch.json`, optional `advisories.json`, `watch-result.json`, optional `record-key.txt`, optional `docsearch.json`, `licence.json` (the signed licence for this machine), optional `volume-id` (fallback binding only), re-check report, results and documents folder. **Git-ignored — never committed.** | No |
+| [`core/`](core/README.md) | **Apache-2.0** (`core/LICENSE`) for source files carrying `SPDX-License-Identifier: Apache-2.0`; package terms in [`LICENSE-EULA.md`](LICENSE-EULA.md) | The console application: live machine probe + readiness with honest runtime detection (unconfigured unless `console/data/probe.json` is supplied), owner-configured model providers (every provider disabled by default; read-only HTTPS catalog caching with runtime bearer tokens), the fourteen-screen console, the local **security & model watch** (scheduled check + **Check now**), **start/stop of the local model runtime** from Home (owner-configured `console/data/runtime-control.json`; the API never takes a command from the browser and stops only the process it started), a **read-only OS security update check** (`N security updates pending` plus the exact admin commands; never installs, no admin rights, never reboots), real local file verification against `console/data`, keyed authentication of check/deployment records (HMAC-SHA256, not a public signature), a **proof pack** (one button turns a check record and the deployment record into a single printable HTML report: machine facts, model file hash, speed measurement, acceptance result, OS-update state, licence state, date and how to verify the tag), a **model licence ledger** (local inventory of every known model file — size, SHA-256, format, source, date, locally recorded licence terms and a plain commercial-use flag; provider-reported licences labelled as the provider's statement), a **boundary proof** (every outbound destination contacted with times and what was requested, a plain statement of what never leaves the machine, a local append-only egress log, and a no-network acceptance run with all providers disabled), **offline machine-bound licence verification** (Ed25519, `console/data/licence.json`, licence page at `/licence`), on-demand re-check of pinned files (`--recheck`), loopback-only runtime configuration with chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and the three-question acceptance test, container image with container-scope notice, labelled synthetic fixture fallback, tests | Yes — part of the single package |
+| [`data/`](core/README.md#local-data-directory-never-committed) | **not distributed** | Your local data directory: catalogue, model files, expected-hash pins, optional `runtime.json`, optional `runtime-control.json` (owner start/stop config), `runtime-process.json` + `runtime-process.log` (written when the console starts the runtime), optional `probe.json`, optional `providers.json`, provider cache, optional `watch.json`, optional `advisories.json`, `watch-result.json`, optional `model-licences.json` (owner-recorded model licence terms and commercial-use flag), the append-only `egress-log.jsonl` (outbound requests the console itself made), optional `record-key.txt`, optional `docsearch.json`, `licence.json` (the signed licence for this machine), optional `volume-id` (fallback binding only), re-check report, results and documents folder. **Git-ignored — never committed.** | No |
 | [`pro/`](pro/README.md) | **retired** | Documentation notes only, kept for history: disposition of the retired free-core/paid-modules split, plus a mirrored copy of the package licence. Holds no code and is not a separate distribution. | No |
 | [`LICENSE-EULA.md`](LICENSE-EULA.md) | **Enterprise package licence** | Terms for the package: one US$15,000 one-time licence covering the software and every 1.x update; a future 2.0 is separately licensed yearly. Offline machine-bound licence verification, no subscription for 1.x, no Tico server dependency, no call-home. | Yes |
 | [`LICENSING.md`](LICENSING.md) | Customer guide | How to read your machine code on the licence page, request and install `console/data/licence.json`, machine binding and tolerance, hardware changes and reissue, and the honest limits of an offline check. | Yes |
@@ -28,7 +28,7 @@ A file is Apache-2.0 only when it carries `SPDX-License-Identifier: Apache-2.0`.
 governed by the Enterprise package licence — Copyright 2026 Tico Internet LLC. There is no
 proprietary code folder: `pro/` holds notes only, and `core/` never imports from it.
 
-## Run v1.0 (all twelve screens)
+## Run v1.0 (all fourteen screens)
 
 Needs Python 3.10+. No third-party packages, nothing to install.
 
@@ -52,7 +52,7 @@ python -m tico_console --recheck                 # re-verify every pinned model 
 python -m tico_console --verify-record FILE.json # recompute a record's HMAC-SHA256 tag
 ```
 
-Tests: `cd core` then `python -m pytest -q` (668 tests; 667 pass and one POSIX-only test is skipped
+Tests: `cd core` then `python -m pytest -q` (698 tests; 697 pass and one POSIX-only test is skipped
 on the win32 host).
 
 ## Environment template (`.env.example`)
@@ -156,6 +156,45 @@ anything.
   never asks for administrator rights and never reboots. When the query cannot be completed (no
   supported manager, no completed local update scan, error, timeout or insufficient rights) it
   says `UNAVAILABLE` with the reason and `count: null` — never zero.
+
+## Proof pack, model licence ledger and boundary proof (v1.0.2)
+
+All three stay local and work with no network.
+
+- **Proof pack.** On the Deployment record screen, **Download proof pack (HTML)**
+  (`GET /api/proof-pack?model=&need=&context=[&file=]`) builds one self-contained, printable HTML
+  report from the check record and the deployment record: machine facts, the model file and its
+  SHA-256, the speed measurement, the acceptance result, the OS security update state, the
+  licence state, the date, and how to verify the authentication tag
+  (`python -m tico_console --verify-record FILE` or `POST /api/verify-record`). The file has
+  inline CSS with `@media print`, no scripts, no external links or fonts and opens in any
+  browser; printing to PDF needs no network. It carries the record's tags and says plainly that a
+  matching tag proves the record was made with the record key and has not changed — **not who
+  made it**, and not that the facts are true. A blocked deployment produces a pack with a BLOCKED
+  banner; fixture mode returns a labelled SAMPLE pack.
+- **Model licence ledger.** The **Model licence ledger** screen (`#/ledger`,
+  `GET /api/licence-ledger`) lists every model file the console knows about: name, size,
+  SHA-256 (computed live from the file, compared with `pins.json`), format, where it came from,
+  when it was added (file modification time on this disk) and the licence as recorded locally.
+  Record licence name, terms and whether the recorded licence restricts commercial use in the
+  git-ignored `console/data/model-licences.json` (placeholder template:
+  `console/model-licences.example.json`); without it the licence fields come from
+  `catalogue.json` and the flag reads **Not recorded**. The console does not fetch, read or
+  interpret licence terms, and nothing in the ledger is legal advice. A licence reported by an
+  enabled remote provider's cached catalog is shown separately and labelled **Provider's
+  statement — not checked by this console**. No network request is made to build the ledger.
+- **Boundary proof.** The **Boundary proof** screen (`#/boundary`, `GET /api/boundary`) lists
+  every outbound destination the console has contacted with times, purposes and what was last
+  requested, plus a plain statement of what leaves the machine and what never does (prompts,
+  documents, answers, model files and hashes, licence file, record key and raw machine
+  identifiers never leave). The console keeps a local append-only log,
+  `console/data/egress-log.jsonl`: one line per actual request attempt it makes, with host, path
+  (query and fragment stripped), purpose, method, outcome and HTTP status — never bearer
+  tokens, headers, prompt content or response bodies. The no-network acceptance test
+  (`POST /api/boundary/acceptance`) runs only when every provider is disabled (otherwise
+  `409 providers_enabled`), checks that the egress log does not grow, and records
+  `no_network: {providers_enabled: 0, outbound_requests: 0, verified: true, …}` in
+  `acceptance.json`.
 
 ## Licence check (v1.0.0)
 
@@ -284,8 +323,11 @@ optional `console/data/runtime.json` may point only at a loopback address (`127.
 `localhost`); any other host is refused before a connection is opened. The only other outbound
 connection is an owner-enabled remote catalog provider in `console/data/providers.json` —
 read-only HTTPS GETs with proxies disabled, redirects refused and a short timeout (the catalog
-and, for the watch, a model source page on the same provider host). With no provider enabled the
-watch runs local checks only and the panel says network checks are off. Without `runtime.json`
+and, for the watch, a model source page on the same provider host). Every request the console
+itself makes is appended to the local `console/data/egress-log.jsonl` (host, path without query,
+purpose, outcome — never tokens, headers or content) and listed on the Boundary proof screen; the
+no-network acceptance run proves a run with every provider disabled adds nothing to it. With no
+provider enabled the watch runs local checks only and the panel says network checks are off. Without `runtime.json`
 every runtime screen says “No runtime configured” and invents nothing. Screen 1 is the live
 read-only machine probe; screens 4 (check record), 5 (install verification) and 6 (deployment
 record) are computed from the actual file on disk and the expected-hash pins in

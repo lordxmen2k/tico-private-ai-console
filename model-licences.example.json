@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "models": {
+    "your-model-id": {
+      "licence_name": "EXAMPLE — owner-recorded licence name",
+      "terms": "EXAMPLE — paste the licence terms or your own note here. The console stores this text as you wrote it and does not interpret it.",
+      "restricts_commercial_use": null
+    }
+  }
+}

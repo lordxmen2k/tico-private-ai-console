@@ -16,7 +16,7 @@ import json
 import os
 import re
 
-from . import docsearch, localdata, product, runtime
+from . import docsearch, egress, localdata, product, providers, runtime
 
 BENCHMARK_FILE = localdata.BENCHMARK_FILE
 ACCEPTANCE_FILE = localdata.ACCEPTANCE_FILE
@@ -45,6 +45,8 @@ class JobRefusal(Exception):
         "not_verified": 409,
         "no_index": 409,
         "fixture_mode": 409,
+        "providers_enabled": 409,
+        "providers_config_error": 409,
         "bad_request": 400,
     }
 
@@ -680,7 +682,7 @@ def acceptance_status(data_dir: str, model_id: str | None, file_arg: str | None 
     return out
 
 
-def run_acceptance(data_dir: str, body: dict) -> dict:
+def run_acceptance(data_dir: str, body: dict, *, no_network: bool = False) -> dict:
     model_id = _text(body.get("model"))
     if not model_id:
         raise JobRefusal("bad_request", "No model selected.")
@@ -692,6 +694,30 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
         raise JobRefusal("bad_request", "Enter all three questions before running the test.")
     if any(len(question) > ACCEPT_QUESTION_CHARS for question in questions):
         raise JobRefusal("bad_request", f"Each question must be {ACCEPT_QUESTION_CHARS} characters or fewer.")
+
+    provider_count = 0
+    outbound_before = 0
+    if no_network:
+        provider_list, provider_info = providers.load_providers(data_dir)
+        if provider_info.get("error"):
+            raise JobRefusal(
+                "providers_config_error",
+                "console/data/providers.json could not be read — cannot show that "
+                "every provider is disabled: " + str(provider_info.get("error")),
+            )
+        provider_count = len(provider_list)
+        enabled = [
+            provider for provider in provider_list if provider.get("enabled")
+        ]
+        if enabled:
+            raise JobRefusal(
+                "providers_enabled",
+                "Every provider must be disabled for the no-network acceptance test — "
+                f"{len(enabled)} provider(s) are still enabled in "
+                "console/data/providers.json. Disable them there and run the test again.",
+            )
+        outbound_before = egress.record_count(data_dir)
+
     cfg = _require_runtime(data_dir)
     model, ver = _require_model_verified(data_dir, model_id, _file_arg(body.get("file")))
     index = docsearch.load_index(data_dir)
@@ -839,6 +865,28 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
             "configured, never publicly signed."
         ),
     }
+    if no_network:
+        outbound_after = egress.record_count(data_dir)
+        added = max(0, outbound_after - outbound_before)
+        payload["no_network"] = {
+            "requested": True,
+            "providers_enabled": 0,
+            "providers_configured": provider_count,
+            "egress_entries_before": outbound_before,
+            "egress_entries_after": outbound_after,
+            "outbound_requests": added,
+            "verified": added == 0,
+            "note": (
+                "Every provider was disabled before this run. The runtime was "
+                "reached on its loopback address only and the local egress log "
+                + (
+                    "gained no entry — no outbound request was made."
+                    if added == 0 else
+                    f"gained {added} entry/entries during the run — treat this "
+                    "no-network result as not verified."
+                )
+            ),
+        }
     _save_result(data_dir, ACCEPTANCE_FILE, model_id, payload)
     return payload
 

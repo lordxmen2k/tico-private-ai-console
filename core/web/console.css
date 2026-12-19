@@ -432,3 +432,14 @@ body.licence-page{overflow:auto}
 .licence-help p{margin:4px 0 0;color:var(--muted);line-height:1.45}
 .licence-help b{font-size:12.5px}
 @media (max-width:820px){.licence-grid,.licence-help .licence-help-grid{grid-template-columns:1fr}}
+
+/* ---------- v1.0.2: model licence ledger + boundary proof ---------- */
+.ledger-model{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0;background:var(--panel-2)}
+.ledger-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+.ledger-statements{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.ledger-statement{border:1px solid var(--line);border-radius:8px;padding:9px 12px;background:var(--panel-2);font-size:12.5px}
+.boundary-list{margin:6px 0 0 18px;padding:0;font-size:12.5px;line-height:1.5}
+.boundary-list li{margin:4px 0}
+[data-screen="ledger"] .card.grow{display:flex;flex-direction:column;overflow:auto}
+[data-screen="ledger"] > .card:not(.grow){flex:0 1 auto;max-height:38vh;overflow:auto}
+[data-screen="boundary"] .card{overflow:auto}

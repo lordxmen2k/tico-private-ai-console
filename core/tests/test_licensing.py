@@ -780,12 +780,13 @@ UNLICENSED_GET_ROUTES = [
     "/api/check-record?model=x", "/api/install?model=x", "/api/deployment?model=x",
     "/api/home", "/api/watch", "/api/runtime", "/api/chat", "/api/documents",
     "/api/benchmark", "/api/acceptance", "/api/providers", "/api/unknown",
+    "/api/proof-pack?model=x", "/api/licence-ledger", "/api/boundary",
     "/index.html", "/app.js", "/anything",
 ]
 UNLICENSED_POST_ROUTES = [
     "/api/chat", "/api/documents/index", "/api/documents/ask", "/api/benchmark",
     "/api/acceptance", "/api/verify-record", "/api/providers/refresh",
-    "/api/watch/check", "/api/unknown",
+    "/api/watch/check", "/api/boundary/acceptance", "/api/unknown",
 ]
 
 
