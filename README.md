@@ -40,7 +40,7 @@ python -m tico_console --recheck                 # re-verify every pinned model 
 python -m tico_console --verify-record FILE.json # recompute a record's HMAC-SHA256 tag
 ```
 
-Tests: `cd core` then `python -m pytest -q` (240 pass).
+Tests: `cd core` then `python -m pytest -q` (243 pass).
 
 **Keyed authentication, not a public signature.** The standard library cannot make public
 signatures, so check records and deployment records carry keyed authentication (HMAC-SHA256) over

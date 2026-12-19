@@ -455,18 +455,17 @@ def create_server(
                 )
                 fields = runtime_jobs.rate_fields(result)
                 answer = result["answer"]
-                citations = meta["citations"]
-                cited_markers = [
-                    citation["marker"] for citation in citations
-                    if f"[{citation['marker']}]" in answer
-                ]
-                grounded = bool(citations) and bool(cited_markers)
+                grounding = runtime_jobs.grounding_fields(answer, meta["citations"])
                 self._write_chunk({
                     "type": "done",
                     **fields,
                     "answer_chars": len(answer),
-                    "grounded": grounded,
-                    "cited_markers": cited_markers,
+                    "grounded": grounding["grounded"],
+                    "marker_only": grounding["marker_only"],
+                    "answer_status": grounding["answer_status"],
+                    "cited_markers": grounding["cited_markers"],
+                    "prose_words": grounding["prose_words"],
+                    "min_answer_words": runtime_jobs.MIN_ANSWER_WORDS,
                     "best_score": meta.get("best_score"),
                     "min_score": meta.get("min_score"),
                 })

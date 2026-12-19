@@ -78,6 +78,28 @@ run are deliberately kept out of the repository. Its logs, records and any scree
 the git-ignored `console/data/real-run/` directory. No capture in this folder comes from the real
 run; every image below remains the stub, fixture or demo-data capture disclosed above.
 
+## Marker-only grounded check (18 Dec 2026)
+
+A review of the real run's recorded acceptance output showed a case the grounded check
+accepted wrongly: an answer that was only a citation marker (no prose at all) was recorded as
+grounded, because the check only looked for a `[n]` marker. The check now strips every `[n]`
+marker and counts the remaining words; an answer with a marker but fewer than
+`MIN_ANSWER_WORDS = 3` remaining words is classified **marker only — no answer text** (amber in
+the Documents screen and in each acceptance entry, citations still listed). An answer with no
+marker is still **UNGROUNDED**, and the no-support gate is unchanged. The acceptance test is
+**RECORDED** only when every question is answered with prose that carries a citation; a
+marker-only answer keeps it **INCOMPLETE**. Each acceptance entry now records `marker_only`,
+`answer_status` (`grounded`, `marker_only`, `ungrounded`, `no_support`, `error` or
+`not_answered`) and `prose_words` alongside `grounded` and `no_support`. The UI copy states that
+the console checks for prose plus a citation, not whether the cited passage really supports the
+answer.
+
+This change was verified with **stub tests only**: no runtime was started for it. The new tests
+cover a bare marker, prose with a marker, prose without a marker, the server-streamed answer
+summary, and an acceptance run where one of three answers is marker-only. The real run's
+identities, prompts, answers and numbers remain only in the git-ignored `console/data/`
+directory and are not shown in any capture.
+
 ## Pre-v0.4 captures (v03-*) are fixture or demo-data captures
 
 The `v03-*` images were taken before the runtime screens existed. They use the labelled synthetic

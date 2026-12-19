@@ -1,6 +1,6 @@
 [project]
 name = "tico-console"
-version = "0.5.2"
+version = "0.5.3"
 description = "Tico Private AI Console — local verification and deployment console for private AI (v0.5: live machine probe, real local file verification against console/data, keyed HMAC-SHA256 authentication of records, on-demand re-check of pinned model files, loopback-runtime chat, BM25 + phrase-boost document search with citation enforcement, speed measurement and acceptance test, with a labelled synthetic fixture fallback)."
 requires-python = ">=3.10"
 dependencies = []

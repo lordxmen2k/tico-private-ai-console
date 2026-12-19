@@ -951,14 +951,23 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
             if not isinstance(raw_question, dict):
                 continue
             total_ms = raw_question.get("total_ms")
+            cited_markers = raw_question.get("cited_markers") or []
+            grounded = bool(raw_question.get("grounded", bool(cited_markers)))
+            marker_only = bool(raw_question.get("marker_only"))
+            answer_status = raw_question.get("answer_status") or (
+                "grounded" if grounded else ("marker_only" if marker_only else "ungrounded")
+            )
             acceptance_questions.append({
                 "n": raw_question.get("n"),
                 "question": raw_question.get("question"),
                 "answer": raw_question.get("answer") or "",
                 "citations": raw_question.get("citations") or [],
                 "citations_ok": bool(raw_question.get("citations_ok")),
-                "cited_markers": raw_question.get("cited_markers") or [],
-                "grounded": bool(raw_question.get("grounded", bool(raw_question.get("cited_markers")))),
+                "cited_markers": cited_markers,
+                "grounded": grounded,
+                "marker_only": marker_only,
+                "answer_status": answer_status,
+                "prose_words": raw_question.get("prose_words"),
                 "no_support": bool(raw_question.get("no_support")),
                 "ttft_ms": raw_question.get("ttft_ms"),
                 "total_ms": total_ms,
@@ -974,6 +983,7 @@ def deployment_payload(data_dir: str, model_id: str | None, need: str | None,
             "status": status,
             "label": acceptance_result.get("status_label") or ("RECORDED" if status == "recorded" else "INCOMPLETE"),
             "run_at_label": acceptance_result.get("run_at_label"),
+            "min_answer_words": acceptance_result.get("min_answer_words"),
             "questions": acceptance_questions,
             "note": acceptance_result.get("note") or "",
             "sample": False,

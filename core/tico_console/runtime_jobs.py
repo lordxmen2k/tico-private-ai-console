@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from . import docsearch, localdata, product, runtime
 
@@ -32,6 +33,8 @@ ACCEPT_MAX_TOKENS = 320
 MAX_HISTORY = 16
 MAX_QUESTION_CHARS = 2000
 ACCEPT_QUESTION_CHARS = 500
+MIN_ANSWER_WORDS = 3
+MARKER_ONLY_LABEL = "marker only — no answer text"
 
 
 class JobRefusal(Exception):
@@ -93,6 +96,47 @@ def _rnd(value, places: int = 1):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return round(float(value), places)
+
+
+_MARKER_RE = re.compile(r"\[\d+\]")
+_WORD_RE = re.compile(r"[A-Za-z0-9]+")
+
+
+def prose_word_count(answer: str) -> int:
+    """Count words left in an answer after every [n] citation marker is removed."""
+    return len(_WORD_RE.findall(_MARKER_RE.sub(" ", str(answer or ""))))
+
+
+def grounding_fields(answer: str, citations: list[dict]) -> dict:
+    """Classify an answer: prose plus a citation, marker only, or no citation.
+
+    A bare marker (``[1]``) cites a chunk but contains no answer, so it is not
+    grounded: at least ``MIN_ANSWER_WORDS`` words must remain after every ``[n]``
+    marker is stripped. The console checks for prose plus a citation — it does
+    not check whether the cited passage really supports the answer.
+    """
+    text = str(answer or "")
+    cited_markers = []
+    for citation in citations or []:
+        if not isinstance(citation, dict):
+            continue
+        marker = citation.get("marker")
+        if marker is not None and f"[{marker}]" in text:
+            cited_markers.append(marker)
+    prose_words = prose_word_count(text)
+    if not cited_markers:
+        answer_status = "ungrounded"
+    elif prose_words < MIN_ANSWER_WORDS:
+        answer_status = "marker_only"
+    else:
+        answer_status = "grounded"
+    return {
+        "grounded": answer_status == "grounded",
+        "marker_only": answer_status == "marker_only",
+        "answer_status": answer_status,
+        "cited_markers": cited_markers,
+        "prose_words": prose_words,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -317,6 +361,7 @@ def documents_status(data_dir: str, model_id: str | None, file_arg: str | None =
         "has_index": bool(index and index.get("chunks")),
         "index": summary,
         "search_config": docsearch.config_public(docsearch.load_search_config(data_dir)),
+        "min_answer_words": MIN_ANSWER_WORDS,
         "ask_allowed": False,
         "ask_refusal": None,
     }
@@ -606,6 +651,7 @@ def acceptance_status(data_dir: str, model_id: str | None, file_arg: str | None 
         "not_ready_reason": None,
         "result": None,
         "question_count": 3,
+        "min_answer_words": MIN_ANSWER_WORDS,
     }
     if model_id:
         saved = load_saved(data_dir, ACCEPTANCE_FILE).get("results", {}).get(model_id)
@@ -664,6 +710,9 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
             "citations_ok": False,
             "cited_markers": [],
             "grounded": False,
+            "marker_only": False,
+            "answer_status": "not_answered",
+            "prose_words": None,
             "no_support": False,
             "best_score": None,
             "min_score": None,
@@ -687,6 +736,7 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
         entry["min_score"] = found.get("min_score")
         if not found.get("ok") or found.get("no_support"):
             entry["no_support"] = True
+            entry["answer_status"] = "no_support" if found.get("no_support") else "error"
             if not found.get("ok"):
                 entry["error"] = (
                     f"{found.get('error') or 'No searchable words in the question'} — "
@@ -710,26 +760,38 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
             )
         except runtime.RuntimeCallError as error:
             entry["error"] = str(error)
+            entry["answer_status"] = "error"
             entry["answered_at"] = iso
             entry["answered_at_label"] = stamp_label
             records.append(entry)
             continue
         rates = rate_fields(result)
         answer = result["answer"].strip()
-        markers = [m for m in range(1, len(hits) + 1) if f"[{m}]" in answer]
+        grounding = grounding_fields(answer, entry["citations"])
         entry.update({
             "answer": answer,
-            "cited_markers": markers,
-            "grounded": bool(entry["citations"]) and bool(markers),
+            "cited_markers": grounding["cited_markers"],
+            "grounded": grounding["grounded"],
+            "marker_only": grounding["marker_only"],
+            "answer_status": grounding["answer_status"],
+            "prose_words": grounding["prose_words"],
             **rates,
             "answered_at": iso,
             "answered_at_label": stamp_label,
         })
         records.append(entry)
 
-    all_ok = all(record["error"] is None for record in records)
+    # Acceptance reads as RECORDED only when every question is answered with prose
+    # that carries a citation; a marker-only, ungrounded, no-support or failed
+    # question keeps the run INCOMPLETE.
+    all_ok = all(
+        record["error"] is None and record["grounded"] is True for record in records
+    )
     status = "recorded" if all_ok else "incomplete"
-    status_label = "RECORDED" if all_ok else "INCOMPLETE — one or more questions failed"
+    status_label = (
+        "RECORDED" if all_ok
+        else "INCOMPLETE — not every question was answered with prose that carries a citation"
+    )
     payload = {
         "ok": all_ok,
         **_local_base(),
@@ -756,17 +818,25 @@ def run_acceptance(data_dir: str, body: dict) -> dict:
         },
         "questions": records,
         "reviewer_decision": "not_recorded",
+        "min_answer_words": MIN_ANSWER_WORDS,
         "note": (
             "Three-question acceptance test from the statement of work. Answers were "
             "generated by the configured loopback runtime from the indexed chunks; "
             "timings and cited sources are recorded as they occurred and all three "
-            "results are kept. An answer citing no retrieved chunk is marked "
-            "UNGROUNDED; a question whose best chunk scores below the retrieval "
+            "results are kept. An answer counts as grounded only when it cites at "
+            f"least one retrieved chunk and at least {MIN_ANSWER_WORDS} words of prose "
+            "remain after every [n] marker is removed — the console checks for prose "
+            "plus a citation, not whether the cited passage really supports the answer. "
+            "An answer citing no retrieved chunk is marked UNGROUNDED; an answer with "
+            f"fewer than {MIN_ANSWER_WORDS} remaining words is marked 'marker only — "
+            "no answer text'; a question whose best chunk scores below the retrieval "
             "minimum is recorded as no supporting passage found and nothing is sent "
-            "to the runtime. The reviewer decision is recorded as 'not recorded' — "
-            "the console does not judge correctness. Saved to console/data/acceptance.json "
-            "and shown in the deployment record; the record is keyed-authenticated "
-            "(HMAC-SHA256) when a record key is configured, never publicly signed."
+            "to the runtime. The status is RECORDED only when every question is "
+            "answered with prose that carries a citation; otherwise it is INCOMPLETE. "
+            "The reviewer decision is recorded as 'not recorded'. Saved to "
+            "console/data/acceptance.json and shown in the deployment record; the "
+            "record is keyed-authenticated (HMAC-SHA256) when a record key is "
+            "configured, never publicly signed."
         ),
     }
     _save_result(data_dir, ACCEPTANCE_FILE, model_id, payload)

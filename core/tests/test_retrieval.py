@@ -437,3 +437,126 @@ def test_run_acceptance_marks_ungrounded_and_no_support_without_sending_it(confi
     assert [entry["no_support"] for entry in kept] == [False, False, True]
     assert "No supporting passage was found" in kept[2]["error"]
     assert kept[0]["answer"] == fake_runtime.answer
+
+
+# --------------------------------------------------------------------------- #
+# Marker-only answers (v0.5.3)
+# --------------------------------------------------------------------------- #
+
+def test_grounding_fields_requires_prose_and_a_citation():
+    assert runtime_jobs.MIN_ANSWER_WORDS == 3
+    citations = [{"marker": 1}, {"marker": 2}]
+
+    # Only markers — no answer text.
+    assert runtime_jobs.prose_word_count("[1]") == 0
+    assert runtime_jobs.prose_word_count("[1] [2]") == 0
+    bare = runtime_jobs.grounding_fields("[1]", citations)
+    assert bare == {
+        "grounded": False,
+        "marker_only": True,
+        "answer_status": "marker_only",
+        "cited_markers": [1],
+        "prose_words": 0,
+    }
+    too_short = runtime_jobs.grounding_fields("Yes [1]", citations)
+    assert too_short["marker_only"] is True and too_short["prose_words"] == 1
+
+    # Prose with a marker is grounded.
+    prose = runtime_jobs.grounding_fields("The returns window is thirty days [1].", citations)
+    assert prose["grounded"] is True and prose["marker_only"] is False
+    assert prose["answer_status"] == "grounded"
+    assert prose["cited_markers"] == [1] and prose["prose_words"] == 6
+
+    # Prose without any marker is ungrounded, not marker only.
+    no_marker = runtime_jobs.grounding_fields(
+        "The returns window is thirty days.", citations
+    )
+    assert no_marker == {
+        "grounded": False,
+        "marker_only": False,
+        "answer_status": "ungrounded",
+        "cited_markers": [],
+        "prose_words": 6,
+    }
+
+
+def test_server_ask_marks_marker_only_answer(configured_data, fake_runtime):
+    fake_runtime.answer = "[1]"
+    fake_runtime.pieces = ["[1]"]
+    with running_server(configured_data) as base:
+        http_json(base + "/api/documents/index", "POST", {"folder": "docs"})
+        status, _, events = http_ndjson(base + "/api/documents/ask", {
+            "model": "demo-7b", "question": "What is the returns policy?",
+        })
+    assert status == 200
+    meta = events[0]
+    done = events[-1]
+    assert meta["citations"], "citations are still listed"
+    assert "".join(e["text"] for e in events if e["type"] == "delta") == "[1]"
+    assert done["type"] == "done"
+    assert done["grounded"] is False
+    assert done["marker_only"] is True
+    assert done["answer_status"] == "marker_only"
+    assert done["cited_markers"] == [1]
+    assert done["prose_words"] == 0
+    assert done["min_answer_words"] == runtime_jobs.MIN_ANSWER_WORDS
+
+
+def test_run_acceptance_one_marker_only_answer_keeps_run_incomplete(
+    configured_data, fake_runtime, monkeypatch
+):
+    indexed_data(configured_data)
+    answers = [
+        "Returns are accepted within thirty days [1].",
+        "[1]",
+        "The warehouse closes at six on weekdays [1].",
+    ]
+    calls = {"n": 0}
+
+    def fake_complete(base_url, model, messages, **kwargs):
+        text = answers[calls["n"]]
+        calls["n"] += 1
+        return {
+            "answer": text,
+            "ttft_ms": 10.0,
+            "total_ms": 20.0,
+            "usage": {"prompt_tokens": 30, "completion_tokens": 8, "total_tokens": 38},
+            "chunks": 1,
+            "finish_reason": "stop",
+        }
+
+    monkeypatch.setattr(runtime_jobs.runtime, "complete", fake_complete)
+    result = runtime_jobs.run_acceptance(str(configured_data), {
+        "model": "demo-7b", "questions": THREE_QUESTIONS,
+    })
+    assert result["ok"] is False
+    assert result["status"] == "incomplete"
+    assert result["status_label"].startswith("INCOMPLETE")
+    first, second, third = result["questions"]
+    assert [q["grounded"] for q in result["questions"]] == [True, False, True]
+    assert [q["marker_only"] for q in result["questions"]] == [False, True, False]
+    assert [q["answer_status"] for q in result["questions"]] == [
+        "grounded", "marker_only", "grounded",
+    ]
+    assert second["answer"] == "[1]"
+    assert second["cited_markers"] == [1]
+    assert second["citations"], "citations recorded for the marker-only answer"
+    assert second["prose_words"] == 0
+    assert first["prose_words"] >= runtime_jobs.MIN_ANSWER_WORDS
+    assert third["prose_words"] >= runtime_jobs.MIN_ANSWER_WORDS
+    assert result["min_answer_words"] == 3
+    assert "prose plus a citation" in result["note"]
+
+    record = runtime_jobs.deployment_payload(
+        str(configured_data), "demo-7b", "documents", machine(), 8000
+    )
+    acceptance = record["acceptance"]
+    assert acceptance["status"] == "incomplete"
+    assert acceptance["min_answer_words"] == 3
+    kept = acceptance["questions"]
+    assert [q["marker_only"] for q in kept] == [False, True, False]
+    assert [q["answer_status"] for q in kept] == [
+        "grounded", "marker_only", "grounded",
+    ]
+    assert kept[1]["cited_markers"] == [1]
+    assert kept[1]["citations"]

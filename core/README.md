@@ -40,11 +40,13 @@ synthetic fixture in `sample_data.py` and is labelled a synthetic fixture.
 
 ## Status
 
-- **Built and tested (v0.5.2):** 240 tests. All eleven screens from v0.3/v0.4 remain; v0.5 adds
+- **Built and tested (v0.5.3):** 243 tests. All eleven screens from v0.3/v0.4 remain; v0.5 adds
   keyed authentication of check/deployment records + verify path + tamper detection (4, 6), the
   `--recheck` command with a deployment-record section (6), and BM25 + phrase-boost retrieval with
-  configurable limits, the minimum-score no-support gate and UNGROUNDED marking (9, 11, 6). Every
-  screen states its data source.
+  configurable limits, the minimum-score no-support gate and UNGROUNDED marking (9, 11, 6). v0.5.3
+  adds the marker-only state: an answer that cites a chunk but leaves fewer than three words of
+  prose after `[n]` markers are removed is **marker only — no answer text** (amber, citations still
+  listed) and keeps the acceptance test INCOMPLETE. Every screen states its data source.
 - **Not built:** public-key signatures (stdlib has no signing primitives; keyed HMAC-SHA256 only),
   starting or stopping the runtime (you start it; the console only talks to it), model download,
   fine-tuning (hand-off only), licence / entitlement gate, a scheduling daemon for re-checks (the
@@ -318,7 +320,11 @@ memory only and is never written anywhere.
   minimum (Y). Nothing was sent to the runtime.”** and no runtime call is made. Otherwise the top
   `top_k` chunks are sent with the question, and the screen lists each with file, line range,
   score and whether the answer cited it. An answer containing no `[n]` marker for a sent chunk is
-  marked **UNGROUNDED** (amber notice) and the hint says so.
+  marked **UNGROUNDED** (amber notice) and the hint says so. An answer that cites a chunk but has
+  fewer than **3 words of prose** (`MIN_ANSWER_WORDS`) left after every `[n]` marker is stripped —
+  for example a bare `[1]` — is not grounded: it is marked **marker only — no answer text** in
+  amber and the citations are still listed. The console checks for prose plus a citation, not
+  whether the cited passage really supports the answer.
 - **Speed measurement** (`#/benchmark`): one fixed prompt, 3 runs, ≤ 64 tokens each. Decode t/s =
   completion tokens / (total time − time to first token); timings are measured with a monotonic
   clock around real requests. The request asks for usage in the stream; when the runtime still
@@ -326,14 +332,21 @@ memory only and is never written anywhere.
   counts” and no tokens/sec figure is shown. A result is labelled “Measured on this machine” only
   after the run completed; results are saved to `console/data/benchmark.json` per model.
 - **Acceptance test** (`#/acceptance`): exactly three questions (≤ 500 characters each). Each is
-  asked once; answers, cited chunks, cited markers, `grounded`, timings and any error per question
-  are recorded and saved to `console/data/acceptance.json`. An answer that cites no retrieved chunk
-  is recorded with `grounded: false` and shown **UNGROUNDED**; a question whose best chunk scores
-  below `min_score` is recorded with `no_support: true` and an error explaining that nothing was
-  sent to the runtime (no runtime call is made for it). The reviewer decision is recorded as
-  `not_recorded` — the console does not judge correctness. The deployment record carries the
-  grounded/no-support fields; it is unsigned in the public-key sense and keyed-authenticated
-  (HMAC-SHA256) when a record key is configured.
+  asked once; answers, cited chunks, cited markers, `grounded`, `marker_only`, `answer_status`,
+  `prose_words`, `no_support`, timings and any error per question are recorded and saved to
+  `console/data/acceptance.json`. An answer that cites no retrieved chunk is recorded with
+  `grounded: false`, `answer_status: "ungrounded"` and shown **UNGROUNDED**; an answer that cites a
+  chunk but leaves fewer than 3 words of prose after `[n]` markers are removed is recorded with
+  `grounded: false`, `marker_only: true`, `answer_status: "marker_only"` and shown **MARKER ONLY —
+  no answer text** (amber, citations still listed). A question whose best chunk scores below
+  `min_score` is recorded with `no_support: true` and an error explaining that nothing was sent to
+  the runtime (no runtime call is made for it). The status is `recorded` only when every question
+  is answered with prose that carries a citation; a marker-only, ungrounded, no-support or failed
+  question keeps the test **INCOMPLETE**. The console checks for prose plus a citation, not whether
+  the cited passage really supports the answer. The reviewer decision is recorded as `not_recorded`
+  — the console does not judge correctness. The deployment record carries the
+  grounded/marker-only/no-support fields; it is unsigned in the public-key sense and
+  keyed-authenticated (HMAC-SHA256) when a record key is configured.
 
 ## What the live probe reads — and what it never does
 
@@ -412,7 +425,7 @@ measurements on the machine.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.5.2"}` |
+| `GET /api/health` | `{"ok": true, "service": "tico-console", "version": "0.5.3"}` |
 | `GET /api/machine` | `{"machine": <probe snapshot>, "assessment": <verdict…>, "data_source": "probe"}` — fresh probe each call |
 | `GET /api/needs` | needs + context spec + plan/client (`data_source: "local"` or `"fixture"`) |
 | `GET /api/catalog?need=&context=` | catalogue with fit against this machine (`data_source`, `mode`, `counts`, `models`) |
@@ -422,14 +435,14 @@ measurements on the machine.
 | `GET /api/feed?model=&need=&context=` | local: feed file or explicit `empty_state`; fixture: sample feed |
 | `GET /api/runtime` | runtime config state: `configured`, `host_label`, `runtime_model`, `runtime_notice`, `allowed_hosts` |
 | `GET /api/chat?model=&context=[&file=]` | chat readiness: `allowed`, `refusal`, verified `record`, `host_label` |
-| `GET /api/documents?model=&context=[&file=]` | index summary (`index`, `has_index`) + `search_config` + `ask_allowed` / `ask_refusal` |
+| `GET /api/documents?model=&context=[&file=]` | index summary (`index`, `has_index`) + `search_config` + `min_answer_words` + `ask_allowed` / `ask_refusal` |
 | `GET /api/benchmark?model=&context=[&file=]` | saved benchmark for the model (`measured`, `result`, `label`) + `allowed` / `refusal` |
 | `GET /api/acceptance?model=&context=[&file=]` | readiness (`runtime`, `model_verified`, `index`, `ready`) + saved result |
 | `POST /api/chat` | `{model, need, context, file, question, messages}` → **NDJSON stream**: `{type:"meta"}`, `{type:"delta", text}`, `{type:"done", ttft_ms, total_ms, …}` |
 | `POST /api/documents/index` | `{folder}` → indexed + skipped lists with reasons, stats, saved index, `search_config` |
-| `POST /api/documents/ask` | `{model, need, context, file, question}` → **NDJSON stream** with `citations`, `best_score`, `min_score` in `meta` and `grounded`, `cited_markers` in `done`; when the best chunk is below `min_score` → **JSON** `{ok: false, error_code: "no_support", no_support: true, error, best_score, min_score, citations: []}` and no runtime call |
+| `POST /api/documents/ask` | `{model, need, context, file, question}` → **NDJSON stream** with `citations`, `best_score`, `min_score` in `meta` and `grounded`, `marker_only`, `answer_status`, `cited_markers`, `prose_words`, `min_answer_words` in `done`; when the best chunk is below `min_score` → **JSON** `{ok: false, error_code: "no_support", no_support: true, error, best_score, min_score, citations: []}` and no runtime call |
 | `POST /api/benchmark` | `{model, need, context, file}` → 3 real runs, medians, `measured: true`, saved to `benchmark.json` |
-| `POST /api/acceptance` | `{model, need, context, file, questions:[q1,q2,q3]}` → recorded questions (incl. `grounded`, `no_support`), `status` `recorded` or `incomplete`, saved to `acceptance.json` |
+| `POST /api/acceptance` | `{model, need, context, file, questions:[q1,q2,q3]}` → recorded questions (incl. `grounded`, `marker_only`, `answer_status`, `prose_words`, `no_support`), `min_answer_words`, `status` `recorded` or `incomplete`, saved to `acceptance.json` |
 | `POST /api/verify-record` | `{record: <check or deployment record>}` (or the record object as the body) → `{ok, status: "match" | "mismatch" | "unauthenticated", match, scheme, label, record_kind, record_id, expected_tag, computed_tag, key_source, reason}`; bad `record` field → `400 bad_request` |
 | `GET /` | the app (`web/index.html`, `app.js`, `console.css`) |
 
@@ -447,7 +460,7 @@ cd console/core
 python -m pytest -q
 ```
 
-**240 tests**:
+**243 tests**:
 
 - `test_probe.py` / `test_assess.py` — pure parsers, generic hardware labels, live probe against
   this host, every readiness tier boundary, synthetic copy.
@@ -475,7 +488,10 @@ python -m pytest -q
   chunk size/top_k/file limit, `min_score` override and no-support result, `search_config` in
   documents status/index, no-support `ask_prepare` with zero runtime calls, server no-support JSON
   and grounded/cited-markers in `done`, acceptance grounded + ungrounded + no-support recorded
-  without sending it, deployment preserves grounded/no-support.
+  without sending it, deployment preserves grounded/no-support; marker-only classification (bare
+  marker, marker plus too few prose words, prose + marker, prose with no marker), server `done`
+  carrying `marker_only` / `answer_status` / `prose_words`, and an acceptance run with one
+  marker-only answer staying INCOMPLETE and recorded in the deployment record.
 - `test_runtime.py` — `runtime.json` loading (accept loopback, refuse every non-loopback host,
   user-info, query/fragment, bad scheme, bad timeout), the `RUNTIME_FEATURE` switch off, the
   guard runs before any connection, SSE streaming deltas + usage, `stream_options.include_usage`
@@ -535,7 +551,7 @@ console/
       index.html         all eleven screens (single-page, hash routes)
       app.js             hash router, data-source banners, local verification UI, auth panel, runtime screens
       console.css        shared styles (same palette as ../../mockups)
-    tests/               pytest suite (240 tests)
+    tests/               pytest suite (243 tests)
     verification/        screen captures (v0.3 + v0.4 + v0.5)
     pyproject.toml       metadata + pytest config (no runtime dependencies)
     LICENSE              Apache-2.0

@@ -240,6 +240,24 @@
     return String(value);
   }
 
+  function answerMinWords(value) {
+    const count = Number(value);
+    return Number.isFinite(count) && count > 0 ? count : 3;
+  }
+
+  function groundingState(item) {
+    const q = item || {};
+    if (q.marker_only === true || q.answer_status === "marker_only") return "marker_only";
+    if (q.grounded === false) return "ungrounded";
+    return "grounded";
+  }
+
+  function markerOnlyText(minWords) {
+    return "MARKER ONLY — no answer text. Fewer than " + answerMinWords(minWords) +
+      " words of prose remain after the [n] markers are removed, so the console does not count it " +
+      "as an answer. The check is for prose plus a citation, not whether the cited passage really supports the answer.";
+  }
+
   function fmtBytes(value) {
     const size = Number(value);
     if (!Number.isFinite(size)) return "—";
@@ -1340,7 +1358,10 @@
           continue;
         }
         text.appendChild(el("span", null, "↳ " + (q.answer || "")));
-        if (q.grounded === false) {
+        const gstate = groundingState(q);
+        if (gstate === "marker_only") {
+          text.appendChild(el("span", "a-error ungrounded", markerOnlyText(acceptance.min_answer_words)));
+        } else if (gstate === "ungrounded") {
           text.appendChild(el("span", "a-error ungrounded",
             "UNGROUNDED — the answer cited no retrieved chunk (no [n] marker)."));
         }
@@ -1364,10 +1385,12 @@
           " · reviewer decision: " + (q.reviewer_decision === "not_recorded" ? "not recorded" : fmtMaybe(q.reviewer_decision))
         ));
         row.appendChild(text);
-        if (q.grounded === false) row.appendChild(pill("UNGROUNDED", "warn"));
+        if (gstate === "marker_only") row.appendChild(pill("MARKER ONLY", "warn"));
+        else if (gstate === "ungrounded") row.appendChild(pill("UNGROUNDED", "warn"));
         row.appendChild(pill(
-          q.seconds !== null && q.seconds !== undefined ? "✓ " + q.seconds + " s" : "✓ answered",
-          "ok"
+          (gstate === "grounded" ? "✓ " : "") +
+          (q.seconds !== null && q.seconds !== undefined ? q.seconds + " s" : "answered"),
+          gstate === "grounded" ? "ok" : "warn"
         ));
         qa.appendChild(row);
       }
@@ -2005,7 +2028,8 @@
       ask.disabled = docsBusy;
       const cfg = data.search_config;
       hint.textContent = "Ready — retrieval: " + (cfg && cfg.label ? cfg.label : "BM25 + phrase boost") +
-        " · chunks below the minimum score are refused as no supporting passage (nothing is sent to the runtime) · answers that cite no chunk are marked UNGROUNDED.";
+        " · chunks below the minimum score are refused as no supporting passage (nothing is sent to the runtime) · answers that cite no chunk are marked UNGROUNDED; answers that are only [n] markers with fewer than " +
+        answerMinWords(data.min_answer_words) + " words of prose are marked MARKER ONLY — the console checks for prose plus a citation, not whether the cited passage really supports the answer.";
     } else {
       ask.disabled = true;
       hint.textContent = "Not ready — " + (data.ask_refusal || "the runtime, model or index is not ready.");
@@ -2190,8 +2214,15 @@
           : cites
             .filter((cite) => answerText.indexOf("[" + cite.marker + "]") >= 0)
             .map((cite) => cite.marker);
-        const ungrounded = done.grounded === false;
-        if (ungrounded) {
+        const markerOnly = done.marker_only === true || done.answer_status === "marker_only";
+        const ungrounded = !markerOnly && done.grounded === false;
+        if (markerOnly) {
+          const notice = el("div", "note-box warn-note");
+          notice.appendChild(el("b", null, "MARKER ONLY —"));
+          notice.appendChild(document.createTextNode(" " + markerOnlyText(done.min_answer_words)));
+          answerBox.appendChild(document.createTextNode("\n"));
+          answerBox.appendChild(notice);
+        } else if (ungrounded) {
           const notice = el("div", "note-box warn-note");
           notice.appendChild(el("b", null, "UNGROUNDED —"));
           notice.appendChild(document.createTextNode(
@@ -2201,14 +2232,16 @@
         }
         renderCitations(citesBox, cites, markers, done);
         const noMatches = Boolean(metaInfo && metaInfo.no_matches);
-        const citeNote = ungrounded
-          ? "UNGROUNDED — the answer cited no retrieved chunk"
-          : noMatches
-            ? "No indexed chunk matched this question."
-            : cites.length + " chunk" + (cites.length === 1 ? "" : "s") + " sent from " +
-              (metaInfo && metaInfo.index_folder ? metaInfo.index_folder : "the index") +
-              " (" + fmtMaybe(metaInfo && metaInfo.index_chunks) + " chunks indexed) · " +
-              markers.length + " cited in the answer";
+        const citeNote = markerOnly
+          ? "MARKER ONLY — no answer text (fewer than " + answerMinWords(done.min_answer_words) + " words of prose after [n] markers are removed)"
+          : ungrounded
+            ? "UNGROUNDED — the answer cited no retrieved chunk"
+            : noMatches
+              ? "No indexed chunk matched this question."
+              : cites.length + " chunk" + (cites.length === 1 ? "" : "s") + " sent from " +
+                (metaInfo && metaInfo.index_folder ? metaInfo.index_folder : "the index") +
+                " (" + fmtMaybe(metaInfo && metaInfo.index_chunks) + " chunks indexed) · " +
+                markers.length + " cited in the answer";
         $("docsAskHint").textContent = "Answered in " + fmtMaybe(done.total_ms) + " ms · " + citeNote +
           " · best score " + fmtMaybe(done.best_score) + " (min " + fmtMaybe(done.min_score) + ") · no retry was made.";
       }
@@ -2424,7 +2457,10 @@
     note.appendChild(el("b", null, "The console does not judge the answers."));
     note.appendChild(document.createTextNode(
       " Each question is asked once; answers, cited chunks and timings are recorded as they occurred. " +
-      "An answer citing no retrieved chunk is marked UNGROUNDED; a question whose best chunk scores below " +
+      "An answer citing no retrieved chunk is marked UNGROUNDED; an answer that is only [n] markers with fewer than " +
+      answerMinWords(data.min_answer_words) + " words of prose is marked MARKER ONLY — no answer text. " +
+      "The console checks for prose plus a citation, not whether the cited passage really supports the answer. " +
+      "A question whose best chunk scores below " +
       "the retrieval minimum is recorded as no supporting passage found and nothing is sent to the runtime. " +
       "The reviewer decision is recorded as \"not recorded\". The deployment record is unsigned in the public-key " +
       "sense and carries keyed authentication (HMAC-SHA256) when a record key is configured — not a public signature."
@@ -2467,15 +2503,20 @@
       (result.status_label || "—") + (result.run_at_label ? " · " + result.run_at_label : "")
     ));
     for (const q of result.questions) {
-      const ungrounded = !q.error && q.grounded === false;
-      const block = el("div", "accept-block" + (q.error ? " bad" : (ungrounded ? " warn" : "")));
+      const gstate = q.error ? null : groundingState(q);
+      const flagged = gstate === "ungrounded" || gstate === "marker_only";
+      const block = el("div", "accept-block" + (q.error ? " bad" : (flagged ? " warn" : "")));
       const top = el("div", "bench-top");
       top.appendChild(el("span", "a-q", "Question " + fmtMaybe(q.n)));
       top.appendChild(pill(
         q.error
           ? (q.no_support ? "NO SUPPORT" : "✕ FAILED")
-          : (ungrounded ? "UNGROUNDED" : "✓ " + (q.seconds !== null && q.seconds !== undefined ? q.seconds + " s" : "answered")),
-        q.error ? (q.no_support ? "warn" : "bad") : (ungrounded ? "warn" : "ok")
+          : (gstate === "marker_only"
+            ? "MARKER ONLY"
+            : gstate === "ungrounded"
+              ? "UNGROUNDED"
+              : "✓ " + (q.seconds !== null && q.seconds !== undefined ? q.seconds + " s" : "answered")),
+        q.error ? (q.no_support ? "warn" : "bad") : (flagged ? "warn" : "ok")
       ));
       block.appendChild(top);
       block.appendChild(el("div", "a-q", q.question || ""));
@@ -2484,7 +2525,10 @@
           q.no_support ? q.error : "Recorded error: " + q.error + " — not retried."));
       } else {
         block.appendChild(el("div", "a-text", q.answer || "(empty answer)"));
-        if (ungrounded) {
+        if (gstate === "marker_only") {
+          block.appendChild(el("div", "a-error ungrounded",
+            markerOnlyText(result.min_answer_words) + " Recorded as marker only — no answer text."));
+        } else if (gstate === "ungrounded") {
           block.appendChild(el("div", "a-error ungrounded",
             "UNGROUNDED — the answer cited no retrieved chunk (no [n] marker in the answer). Recorded as ungrounded."));
         }
@@ -2524,7 +2568,8 @@
     if (data.mode) appMode = data.mode;
     updateRuntimeChip(data);
     setBanner("acceptance", data,
-      "three questions answered by the configured loopback runtime from the indexed chunks; answers citing no retrieved chunk are marked UNGROUNDED and questions with no supporting passage are not sent; results are saved to console/data/acceptance.json and written into the deployment record.");
+      "three questions answered by the configured loopback runtime from the indexed chunks; answers citing no retrieved chunk are marked UNGROUNDED, answers that are only [n] markers with fewer than " +
+      answerMinWords(data.min_answer_words) + " words of prose are marked MARKER ONLY — no answer text — the console checks for prose plus a citation, not whether the cited passage really supports the answer; questions with no supporting passage are not sent; results are saved to console/data/acceptance.json and written into the deployment record.");
     const note = $("acceptRuntimeNote");
     if (!data.configured || data.mode === "fixture") {
       note.hidden = false;
@@ -2588,10 +2633,19 @@
       acceptStatus = Object.assign({}, acceptStatus || {}, { result: data });
       renderAcceptResult(data);
       renderAcceptSide(acceptStatus);
-      const failed = (data.questions || []).filter((q) => q.error).length;
+      const qs = data.questions || [];
+      const failed = qs.filter((q) => q.error).length;
+      const markerOnlyCount = qs.filter((q) => !q.error && groundingState(q) === "marker_only").length;
+      const ungroundedCount = qs.filter((q) => !q.error && groundingState(q) === "ungrounded").length;
+      const reasons = [];
+      if (failed) reasons.push(failed + " question(s) failed");
+      if (markerOnlyCount) reasons.push(markerOnlyCount + " marker only — no answer text");
+      if (ungroundedCount) reasons.push(ungroundedCount + " ungrounded");
       $("acceptStatusText").textContent = data.ok
-        ? "Recorded — three answers with citations and timings."
-        : "Recorded incomplete — " + failed + " question(s) failed; no retry was made.";
+        ? "Recorded — three answers with prose, citations and timings."
+        : "Recorded incomplete — " +
+          (reasons.length ? reasons.join(", ") : "not every question was answered with prose that carries a citation") +
+          "; no retry was made.";
       $("acceptFoot").textContent = (data.status_label || "RECORDED") +
         (data.run_at_label ? " — run at " + data.run_at_label : "") +
         " · written into the deployment record (unsigned; keyed authentication when a record key is set)";
